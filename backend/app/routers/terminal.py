@@ -101,28 +101,30 @@ async def terminal_ws(ws: WebSocket, ticket: str = ""):
                          f"pid={pid} user={target_user or 'service'}")
     _set_winsize(fd, 80, 24)
 
-    # If switching to the user's own account, do the su password handshake
-    # BEFORE any output is forwarded, so the "Password:" prompt is echoed once
-    # and the terminal isn't left looking "stuck" on a reprinting prompt.
+    os.set_blocking(fd, False)
+
+    # If switching to the user's own account, grab the login password now and
+    # hand it to the output pump, which feeds it to su as soon as the
+    # "Password:" prompt appears — WITHOUT blocking the WebSocket. If there's
+    # no stored password (restored session), cancel su and drop to the service
+    # shell so the terminal is immediately usable.
+    su_password: str | None = None
     if target_user:
-        pwd = deps.get_auth().take_session_password(
+        su_password = deps.get_auth().take_session_password(
             _session_token_from_ws(ws), username)
-        if pwd:
-            _su_handshake(fd, pwd)
-        else:
-            # No stored password (restored session): cancel su and drop to the
-            # service shell so the terminal stays usable.
+        if not su_password:
             try:
                 os.write(fd, b"\x03")
-                time.sleep(0.2)
             except OSError:
                 pass
 
-    os.set_blocking(fd, False)
     loop = asyncio.get_running_loop()
     out_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=512)
 
+    su_state = {"password": su_password, "sent": False, "buf": b""}
+
     def on_readable() -> None:
+        nonlocal su_state
         try:
             data = os.read(fd, 65536)
         except OSError:
@@ -133,6 +135,16 @@ async def terminal_ws(ws: WebSocket, ticket: str = ""):
             except asyncio.QueueFull:
                 pass
             return
+        # Feed the su password the moment its prompt appears (once only).
+        if su_state["password"] and not su_state["sent"]:
+            su_state["buf"] = (su_state["buf"] + data)[-256:]
+            if b"assword" in su_state["buf"].lower():
+                su_state["sent"] = True
+                try:
+                    os.write(fd, su_state["password"].encode() + b"\n")
+                except OSError:
+                    pass
+                su_state["password"] = None  # drop from memory immediately
         try:
             out_queue.put_nowait(data)
         except asyncio.QueueFull:
@@ -231,51 +243,3 @@ def _session_token_from_ws(ws: WebSocket) -> str | None:
     return None
 
 
-def _su_handshake(fd: int, password: str) -> None:
-    """Synchronously complete the `su -` password prompt before output streams.
-
-    Reads until the prompt appears, writes the password (memory only), then
-    drains until the login shell's first prompt so the client sees a clean,
-    already-logged-in terminal. Runs before the async reader is attached.
-    """
-    try:
-        os.set_blocking(fd, True)
-        os.set_blocking(fd, False)
-        deadline = time.time() + 8
-        buf = b""
-        # 1) wait for the password prompt
-        while time.time() < deadline and b"assword" not in buf.lower():
-            try:
-                chunk = os.read(fd, 1024)
-                if chunk:
-                    buf += chunk
-            except BlockingIOError:
-                time.sleep(0.05)
-            except OSError:
-                return
-        # 2) send the password
-        try:
-            os.write(fd, password.encode() + b"\n")
-        except OSError:
-            return
-        # 3) drain until the shell prompt settles (or auth failure)
-        buf = b""
-        settle = time.time() + 6
-        last = time.time()
-        while time.time() < settle:
-            try:
-                chunk = os.read(fd, 1024)
-            except BlockingIOError:
-                if time.time() - last > 0.6:
-                    break
-                time.sleep(0.05)
-                continue
-            except OSError:
-                break
-            if chunk:
-                buf += chunk
-                last = time.time()
-                if b"failure" in buf.lower():
-                    break
-    except OSError:
-        pass
