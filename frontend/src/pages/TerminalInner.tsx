@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ClipboardPaste, Copy, DownloadCloud, Play, Plug, PlugZap, Trash2 } from "lucide-react";
+import { DownloadCloud, Play, Plug, PlugZap, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../store/auth";
 import { useToast } from "../store/toast";
@@ -183,15 +183,6 @@ export default function TerminalInner() {
     }
   };
 
-  const copyAll = () => { void navigator.clipboard?.writeText(lines); };
-  const paste = async () => {
-    try {
-      const t = await navigator.clipboard.readText();
-      if (t) setCmd((c) => c + t);
-      inputRef.current?.focus();
-    } catch { inputRef.current?.focus(); }
-  };
-
   return (
     <div className="flex h-full flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -203,12 +194,6 @@ export default function TerminalInner() {
             {alive ? <PlugZap size={12} /> : <Plug size={12} />}
             {alive ? "live" : "disconnected"}
           </span>
-          <Button size="sm" variant="outline" onClick={copyAll} title="Copy output">
-            <Copy size={13} />
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => void paste()} title="Paste into command">
-            <ClipboardPaste size={13} />
-          </Button>
           <Button size="sm" variant="outline" onClick={() => setLines("")} title="Clear screen">
             <Trash2 size={13} />
           </Button>
@@ -232,9 +217,8 @@ export default function TerminalInner() {
       <Card className="flex shrink-0 flex-col overflow-hidden p-0">
         {/* output pane — fixed, scrollable; small enough that output+input fit together */}
         <div ref={outRef}
-          className="h-[38dvh] overflow-y-auto overflow-x-hidden bg-slate-950 p-3 font-mono text-[13px] leading-relaxed text-slate-100 sm:h-[52dvh]"
-          style={{ overscrollBehavior: "contain", WebkitOverflowScrolling: "touch" }}
-          onClick={() => inputRef.current?.focus()}>
+          className="h-[38dvh] select-text overflow-y-auto overflow-x-hidden bg-slate-950 p-3 font-mono text-[13px] leading-relaxed text-slate-100 sm:h-[52dvh]"
+          style={{ overscrollBehavior: "contain", WebkitOverflowScrolling: "touch" }}>
           <pre className="whitespace-pre-wrap break-words">{lines || "Connecting…"}</pre>
         </div>
         {/* input row — always visible at the bottom of the card */}
