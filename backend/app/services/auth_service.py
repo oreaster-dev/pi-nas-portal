@@ -147,7 +147,19 @@ class AuthService:
                                 "installed on the server", "pam_unavailable")
         p = pam.pam()
         if not p.authenticate(username, password):
-            raise unauthorized("Invalid username or password")
+            # If the service account can't read /etc/shadow, pam_unix fails even
+            # for correct passwords. Detect that and surface a helpful message.
+            import os
+
+            hint = ""
+            try:
+                if not os.access("/etc/shadow", os.R_OK):
+                    hint = (" The portal's service account cannot read /etc/shadow, so PAM "
+                            "rejects even correct passwords. Fix on the server: "
+                            "sudo usermod -aG shadow pinas && sudo systemctl restart pi-nas-portal")
+            except OSError:
+                pass
+            raise unauthorized("Invalid username or password." + hint)
         # Upsert a local record (never stores the Linux password).
         existing = self.db.query_one("SELECT * FROM users WHERE username=?", (username,))
         is_admin = 1 if username in self.settings.admin_users else 0

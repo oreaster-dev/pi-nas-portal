@@ -259,6 +259,14 @@ if [[ "$AUTH_PROVIDER" == "pam" ]]; then
   "$APP_DIR/backend/.venv/bin/pip" install --quiet python-pam \
     || warn "python-pam failed to install — sign-in with Pi accounts won't work until it does:
       sudo $APP_DIR/backend/.venv/bin/pip install python-pam"
+  # PAM (pam_unix) must read /etc/shadow to verify passwords. The portal runs
+  # as the unprivileged 'pinas' account, which by default CANNOT, so every
+  # login wrongly returns 'invalid username or password'. Grant read access
+  # via the 'shadow' group. This changes no file contents or permissions.
+  if getent group shadow >/dev/null 2>&1; then
+    usermod -aG shadow "$APP_USER" \
+      && ok "Granted 'pinas' shadow-read access (required for PAM password checks)"
+  fi
 fi
 ok "Python environment ready"
 
