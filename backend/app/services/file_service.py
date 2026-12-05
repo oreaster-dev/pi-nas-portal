@@ -35,6 +35,12 @@ ARCHIVE_EXT = {"zip", "tar", "gz", "bz2", "xz", "7z", "rar", "tgz"}
 
 _CHUNK = 1024 * 256
 
+_WRITE_HINT = (
+    "Permission denied writing here. The portal runs as the 'pinas' service "
+    "account — grant it write access to your storage, e.g.: "
+    "sudo usermod -aG <storage-group> pinas && sudo systemctl restart pi-nas-portal"
+)
+
 
 def kind_of(name: str, is_dir: bool) -> str:
     if is_dir:
@@ -324,7 +330,12 @@ class FileService:
 
     def write_upload_stream(self, target: Resolved, fileobj, offset: int = 0) -> int:
         """Stream an uploaded file to disk in chunks (never fully in memory)."""
-        target.abs.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.abs.parent.mkdir(parents=True, exist_ok=True)
+        except PermissionError:
+            raise forbidden(_WRITE_HINT)
+        except OSError as e:
+            raise bad_request(f"Cannot create destination folder: {e.strerror or e}")
         written = 0
         mode = "r+b" if offset and target.abs.exists() else "wb"
         try:
@@ -338,7 +349,9 @@ class FileService:
                     f.write(chunk)
                     written += len(chunk)
         except PermissionError:
-            raise forbidden("Permission denied writing file")
+            raise forbidden(_WRITE_HINT)
+        except OSError as e:
+            raise bad_request(f"Write failed: {e.strerror or e}")
         return written
 
     def iter_file(self, path: Path, start: int = 0, end: int | None = None) -> Iterator[bytes]:
@@ -382,27 +395,28 @@ class FileService:
                     for de in it:
                         if not show_hidden and de.name.startswith("."):
                             continue
-                        if (not q or q in de.name.lower()):
-                            if kinds:
-                                try:
-                                    k = kind_of(de.name, de.is_dir(follow_symlinks=False))
-                                except OSError:
-                                    continue
-                                if k not in kinds:
-                                    continue
-                            rel = str(Path(de.path).relative_to(os.path.realpath(res.root.path)))
-                            try:
-                                out.append(self.entry_for(res.root, Path(de.path), rel))
-                            except ApiError:
-                                continue
-                            if len(out) >= max_results:
-                                truncated = True
-                                return
+                        is_dir = False
                         try:
-                            if de.is_dir(follow_symlinks=False):
-                                walk(Path(de.path))
+                            is_dir = de.is_dir(follow_symlinks=False)
                         except OSError:
-                            continue
+                            pass
+                        # Match check (files and matching dirs).
+                        if not q or q in de.name.lower():
+                            k = kind_of(de.name, is_dir)
+                            if kinds is None or k in kinds:
+                                rel = str(Path(de.path).relative_to(
+                                    os.path.realpath(res.root.path)))
+                                try:
+                                    out.append(self.entry_for(res.root, Path(de.path), rel))
+                                except ApiError:
+                                    pass
+                                if len(out) >= max_results:
+                                    truncated = True
+                                    return
+                        # ALWAYS recurse into subdirectories, even when the
+                        # directory itself doesn't match the filter.
+                        if is_dir:
+                            walk(Path(de.path))
             except (PermissionError, OSError):
                 return
 

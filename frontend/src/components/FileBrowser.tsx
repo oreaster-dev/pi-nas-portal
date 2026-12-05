@@ -57,6 +57,7 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
   const [sort, setSort] = useState("name");
   const [order, setOrder] = useState<"asc" | "desc">("asc");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selectMode, setSelectMode] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry | null } | null>(null);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [clipboard, setClipboard] = useState<{ paths: string[]; cut: boolean } | null>(null);
@@ -150,23 +151,46 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
   }, []);
 
   // ------------------------------------------------------------ selection
-  const toggleSelect = (e: Entry, ev: React.MouseEvent) => {
+  const toggleSelectOnly = (e: Entry, ev?: { shiftKey?: boolean }) => {
     const key = e.path;
     setSelected((prev) => {
-      const next = new Set(ev.ctrlKey || ev.metaKey ? prev : []);
-      if (ev.shiftKey && lastSelected.current) {
+      const next = new Set(prev);
+      if (ev?.shiftKey && lastSelected.current) {
         const a = entries.findIndex((x) => x.path === lastSelected.current);
         const b = entries.findIndex((x) => x.path === key);
         const [lo, hi] = a < b ? [a, b] : [b, a];
         for (let i = lo; i <= hi && i >= 0; i++) next.add(entries[i].path);
+      } else if (next.has(key)) {
+        next.delete(key);
       } else {
-        if (next.has(key) && (ev.ctrlKey || ev.metaKey)) next.delete(key);
-        else next.add(key);
+        next.add(key);
       }
       return next;
     });
     lastSelected.current = key;
   };
+
+  /** Primary click behaviour: open in normal mode, toggle in select mode.
+   *  Ctrl/Cmd+click always toggles selection (desktop power users). */
+  const handleItemClick = (e: Entry, ev: React.MouseEvent) => {
+    if (selectMode || ev.ctrlKey || ev.metaKey) {
+      toggleSelectOnly(e, ev);
+      return;
+    }
+    if (ev.shiftKey) {
+      toggleSelectOnly(e, ev);
+      setSelectMode(true);
+      return;
+    }
+    openEntry(e);
+  };
+
+  const allSelected = entries.length > 0 && selected.size === entries.length;
+  const toggleSelectAll = () => {
+    if (allSelected) setSelected(new Set());
+    else setSelected(new Set(entries.map((e) => e.path)));
+  };
+  const exitSelectMode = () => { setSelectMode(false); setSelected(new Set()); };
 
   // ------------------------------------------------------------ operations
   const doDelete = async (targets: Entry[]) => {
@@ -351,6 +375,10 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
       });
       if (entry) {
         items.push({
+          label: "Select", icon: <CheckSquare size={15} />,
+          onClick: () => { setSelectMode(true); toggleSelectOnly(entry); },
+        });
+        items.push({
           label: "Properties", icon: <Info size={15} />, onClick: () => setPropsEntry(entry),
         });
       }
@@ -419,6 +447,11 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
             <Button size="sm" variant="ghost" onClick={() => void load()} title="Refresh">
               <RefreshCw size={14} />
             </Button>
+            <Button size="sm" variant={selectMode ? "secondary" : "ghost"}
+              onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+              title="Toggle selection mode">
+              <CheckSquare size={14} /> <span className="hidden sm:inline">Select</span>
+            </Button>
             {!readOnly && (
               <>
                 <Button size="sm" variant="outline" onClick={() => setMkdirOpen(true)}>
@@ -441,10 +474,15 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
       </div>
 
       {/* selection action bar */}
-      {selected.size > 0 && (
+      {selectMode && (
         <div className="flex items-center gap-2 border-b border-accent-200 bg-accent-50 px-3 py-1.5 text-sm dark:border-accent-900 dark:bg-accent-950/40">
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium">
+            <input type="checkbox" className="h-4 w-4 accent-accent-600"
+              checked={allSelected} onChange={toggleSelectAll} />
+            All
+          </label>
           <span className="font-medium">{selected.size} selected</span>
-          {!readOnly && (
+          {!readOnly && selected.size > 0 && (
             <>
               <Button size="xs" variant="ghost"
                 onClick={() => setMoveCopy({ paths: [...selected], copy: false })}>
@@ -460,8 +498,8 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
               </Button>
             </>
           )}
-          <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setSelected(new Set())}>
-            <X size={13} /> Clear
+          <Button size="xs" variant="ghost" className="ml-auto" onClick={exitSelectMode}>
+            <X size={13} /> Done
           </Button>
         </div>
       )}
@@ -488,7 +526,12 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
           <table className="w-full">
             <thead className="sticky top-0 bg-white/95 backdrop-blur dark:bg-slate-900/95">
               <tr className="border-b border-slate-100 dark:border-slate-800">
-                <th className="th w-8"></th>
+                {selectMode && (
+                  <th className="th w-8">
+                    <input type="checkbox" className="h-4 w-4 accent-accent-600 align-middle"
+                      checked={allSelected} onChange={toggleSelectAll} aria-label="Select all" />
+                  </th>
+                )}
                 <th className="th">Name</th>
                 <th className="th hidden w-24 sm:table-cell">Size</th>
                 <th className="th hidden w-40 md:table-cell">Modified</th>
@@ -499,25 +542,26 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
             <tbody>
               {entries.map((e) => (
                 <tr key={e.path}
-                  className={`row-hover cursor-default border-b border-slate-50 dark:border-slate-800/50
+                  className={`row-hover cursor-pointer border-b border-slate-50 dark:border-slate-800/50
                     ${selected.has(e.path) ? "bg-accent-50 dark:bg-accent-950/30" : ""}`}
-                  onClick={(ev) => toggleSelect(e, ev)}
-                  onDoubleClick={() => openEntry(e)}
+                  onClick={(ev) => handleItemClick(e, ev)}
                   onContextMenu={(ev) => {
                     ev.preventDefault(); ev.stopPropagation();
                     setMenu({ x: ev.clientX, y: ev.clientY, entry: e });
                   }}>
-                  <td className="px-3 py-2">
-                    <span onClick={(ev) => { ev.stopPropagation(); toggleSelect(e, { ...ev, ctrlKey: true } as never); }}>
-                      {selected.has(e.path)
-                        ? <CheckSquare size={15} className="text-accent-500" />
-                        : <Square size={15} className="text-slate-300 dark:text-slate-600" />}
-                    </span>
-                  </td>
+                  {selectMode && (
+                    <td className="px-3 py-2">
+                      <span onClick={(ev) => { ev.stopPropagation(); toggleSelectOnly(e); }}>
+                        {selected.has(e.path)
+                          ? <CheckSquare size={15} className="text-accent-500" />
+                          : <Square size={15} className="text-slate-300 dark:text-slate-600" />}
+                      </span>
+                    </td>
+                  )}
                   <td className="td">
-                    <div className="flex items-center gap-2.5">
-                      <FileTypeIcon kind={e.kind} size={18} />
-                      <span className="truncate font-medium">{e.name}</span>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <FileTypeIcon kind={e.kind} size={18} className="shrink-0" />
+                      <span className="min-w-0 truncate font-medium">{e.name}</span>
                       {favorites.has(`${e.root}:${e.path}`) && (
                         <Heart size={11} className="shrink-0 fill-rose-400 text-rose-400" />
                       )}
@@ -546,15 +590,22 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
           <div className="grid grid-cols-3 gap-2 p-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
             {entries.map((e) => (
               <button key={e.path}
-                className={`group flex flex-col items-center gap-1.5 rounded-xl p-3 text-center transition
+                className={`group relative flex flex-col items-center gap-1.5 rounded-xl p-3 text-center transition
                   hover:bg-slate-100 dark:hover:bg-slate-800/70
                   ${selected.has(e.path) ? "bg-accent-50 ring-1 ring-accent-400 dark:bg-accent-950/40" : ""}`}
-                onClick={(ev) => toggleSelect(e, ev)}
-                onDoubleClick={() => openEntry(e)}
+                onClick={(ev) => handleItemClick(e, ev)}
                 onContextMenu={(ev) => {
                   ev.preventDefault(); ev.stopPropagation();
                   setMenu({ x: ev.clientX, y: ev.clientY, entry: e });
                 }}>
+                {selectMode && (
+                  <span className="absolute left-1.5 top-1.5"
+                    onClick={(ev) => { ev.stopPropagation(); toggleSelectOnly(e); }}>
+                    {selected.has(e.path)
+                      ? <CheckSquare size={16} className="text-accent-500 drop-shadow" />
+                      : <Square size={16} className="text-slate-400 drop-shadow" />}
+                  </span>
+                )}
                 {(e.kind === "image" || e.kind === "video") ? (
                   <img src={thumbUrl(e.root, e.path, 160)} alt="" loading="lazy"
                     className="h-16 w-16 rounded-lg object-cover"

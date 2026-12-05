@@ -414,12 +414,16 @@ class SambaService:
 
     def connections(self) -> dict:
         if not have("smbstatus"):
-            return {"available": False, "sessions": [], "shares": [], "locks": []}
-        res = run_cmd(["smbstatus"], timeout=15)
+            return {"available": False, "sessions": [], "shares": [], "locks": [],
+                    "error": "smbstatus is not installed"}
+        res = run_cmd(priv_wrap(["smbstatus"]), timeout=15)
         if not res.ok:
             return {"available": False, "sessions": [], "shares": [], "locks": [],
-                    "error": res.err.strip()}
-        return {"available": True, **_parse_smbstatus(res.out)}
+                    "error": res.err.strip() or res.out.strip()}
+        out = _parse_smbstatus(res.out)
+        out["available"] = True
+        out["limited"] = not out["sessions"] and "session_global" in (res.err + res.out)
+        return out
 
     # ------------------------------------------------------------- samba users
     def samba_users(self) -> list[dict]:

@@ -299,8 +299,11 @@ def upload_complete(upload_id: str, request: Request):
         os.replace(tmp, target.abs)
     except PermissionError:
         from ..errors import forbidden as forbidden_err
+        from ..services.file_service import _WRITE_HINT
 
-        raise forbidden_err("Permission denied writing file")
+        raise forbidden_err(_WRITE_HINT)
+    except OSError as e:
+        raise bad_request(f"Could not save upload: {e.strerror or e}")
     db.execute("DELETE FROM upload_sessions WHERE id=?", (upload_id,))
     entry = files.entry_for(target.root, target.abs, target.rel)
     deps.get_audit().log(user["username"], "fs.upload",

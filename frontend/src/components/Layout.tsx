@@ -4,7 +4,7 @@ import {
   Activity, BarChart3, ChevronLeft, FolderOpen, FolderGit2, Folders, HardDrive,
   Heart, History, Home, Image, Info, KeyRound, ListOrdered, Lock, LogOut, Menu,
   Moon, Network, Palette, ScrollText, Search, Server, Settings, Share2, Shield,
-  Sun, SunMoon, User as UserIcon, Users, X,
+  Sun, SunMoon, TerminalSquare, User as UserIcon, Users, X,
 } from "lucide-react";
 import { useAuth } from "../store/auth";
 import { useTheme, Theme } from "../store/theme";
@@ -63,6 +63,12 @@ const SECTIONS: NavSection[] = [
       { to: "/settings/security", label: "Security", icon: <Shield size={17} /> },
       { to: "/settings/scanning", label: "Storage Scans", icon: <Activity size={17} /> },
       { to: "/settings/about", label: "About", icon: <Info size={17} /> },
+    ],
+  },
+  {
+    title: "Tools",
+    items: [
+      { to: "/admin/terminal", label: "Terminal", icon: <TerminalSquare size={17} />, admin: true },
     ],
   },
 ];

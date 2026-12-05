@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, deps
 from .config import get_settings
 from .errors import ApiError
-from .routers import admin, auth, files, permissions, samba, storage, system
+from .routers import admin, auth, files, permissions, samba, storage, system, terminal
 
 logging.basicConfig(
     level=logging.INFO,
@@ -84,6 +84,7 @@ def create_app() -> FastAPI:
     app.include_router(system.router)
     app.include_router(admin.router)
     app.include_router(permissions.router)
+    app.include_router(terminal.router)
 
     @app.get("/api/health")
     def health():

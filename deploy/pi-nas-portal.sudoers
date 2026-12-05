@@ -25,6 +25,8 @@ pinas ALL=(root) NOPASSWD: /usr/bin/smbpasswd -a -s [a-z0-9_.-]*, \
     /usr/bin/smbpasswd -x [a-z0-9_.-]*, /usr/bin/smbpasswd -e [a-z0-9_.-]*, \
     /usr/bin/smbpasswd -d [a-z0-9_.-]*, /usr/bin/smbpasswd -s [a-z0-9_.-]*
 pinas ALL=(root) NOPASSWD: /usr/bin/pdbedit -L, /usr/bin/pdbedit -Lv -u [a-z0-9_.-]*
+# Read-only session/connection visibility (Active Connections page).
+pinas ALL=(root) NOPASSWD: /usr/bin/smbstatus, /usr/bin/smbstatus --version
 pinas ALL=(root) NOPASSWD: /usr/sbin/useradd -m -s /bin/bash [a-z0-9_-]*, \
     /usr/sbin/userdel [a-z0-9_-]*, /usr/sbin/userdel -r [a-z0-9_-]*, \
     /usr/bin/gpasswd -a [a-z0-9_-]* [a-z0-9_-]*, /usr/bin/gpasswd -d [a-z0-9_-]* [a-z0-9_-]*, \

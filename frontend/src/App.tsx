@@ -20,6 +20,7 @@ import Permissions from "./pages/Permissions";
 import SambaConfig from "./pages/SambaConfig";
 import Connections from "./pages/Connections";
 import SystemLogs from "./pages/SystemLogs";
+import TerminalPage from "./pages/Terminal";
 import {
   SettingsAbout, SettingsAppearance, SettingsApplication, SettingsScanning,
   SettingsSecurity,
@@ -56,6 +57,7 @@ export default function App() {
         <Route path="/admin/samba-config" element={<SambaConfig />} />
         <Route path="/admin/connections" element={<Connections />} />
         <Route path="/admin/system" element={<SystemLogs />} />
+        <Route path="/admin/terminal" element={<TerminalPage />} />
         <Route path="/settings/appearance" element={<SettingsAppearance />} />
         <Route path="/settings/application" element={<SettingsApplication />} />
         <Route path="/settings/security" element={<SettingsSecurity />} />

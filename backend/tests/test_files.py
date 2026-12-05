@@ -242,3 +242,16 @@ def test_read_only_root_enforced(env, monkeypatch):
                         json={"root": "nas", "path": "", "name": "nope"},
                         headers=hdr(csrf))
     assert r.status_code == 403
+
+
+def test_search_kinds_recurses_into_nonmatching_dirs(env):
+    """Media search from a root must find files inside subfolders (which
+    themselves don't match the image/video filter)."""
+    setup_admin(env)
+    r = env.client.get("/api/files/search?root=nas&kinds=image,video")
+    assert r.status_code == 200
+    # conftest has no media at top level; add one nested
+    (env.storage / "photos" / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    r = env.client.get("/api/files/search?root=nas&kinds=image,video")
+    names = {e["name"] for e in r.json()["entries"]}
+    assert "pic.png" in names

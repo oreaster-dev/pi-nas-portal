@@ -133,7 +133,7 @@ export default function Dashboard() {
               {data.recent_files.map((f) => (
                 <li key={`${f.root}:${f.path}`} className="flex items-center gap-2 py-2 text-sm">
                   <History size={13} className="shrink-0 text-slate-400" />
-                  <span className="truncate">{f.name}</span>
+                  <span className="min-w-0 flex-1 truncate">{f.name}</span>
                   <span className="ml-auto shrink-0 text-xs text-slate-400">
                     {formatDate(f.accessed_at)}
                   </span>
@@ -155,8 +155,8 @@ export default function Dashboard() {
               {data.recent_audit.map((a, i) => (
                 <li key={i} className="flex items-center gap-2 py-2">
                   <Activity size={13} className="shrink-0 text-slate-400" />
-                  <span className="font-mono text-xs">{a.action}</span>
-                  <span className="truncate text-xs text-slate-400">{a.detail}</span>
+                  <span className="shrink-0 font-mono text-xs">{a.action}</span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-slate-400">{a.detail}</span>
                   <span className="ml-auto shrink-0 text-xs text-slate-400">
                     {a.username} · {formatDate(a.ts)}
                   </span>

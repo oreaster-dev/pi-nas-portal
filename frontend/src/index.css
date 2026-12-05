@@ -20,6 +20,21 @@ body {
   @apply dark:bg-slate-950 dark:text-slate-200;
 }
 
+/* Prevent iOS/Android auto-zoom when focusing inputs: font must be >= 16px on mobile */
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Long file names wrap instead of causing horizontal scroll */
+.break-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 /* Slim, theme-aware scrollbars */
 * {
   scrollbar-width: thin;

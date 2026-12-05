@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft, ChevronRight, Download, ExternalLink, X, ZoomIn,
 } from "lucide-react";
@@ -56,8 +56,28 @@ export function PreviewModal({ entries, index, onClose, onNavigate }: {
       if (e.key === "ArrowRight") next();
     };
     window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
+    // Let the phone's back button/gesture close the viewer instead of
+    // navigating away from the page.
+    window.history.pushState({ preview: true }, "");
+    const onPop = () => onClose();
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("keydown", h);
+      window.removeEventListener("popstate", onPop);
+    };
   }, [onClose, prev, next]);
+
+  // Swipe down to dismiss (touch devices).
+  const touchStartY = useRef<number | null>(null);
+  const onTouchStart = (e: React.TouchEvent) => {
+    touchStartY.current = e.touches[0].clientY;
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartY.current === null) return;
+    const dy = e.changedTouches[0].clientY - touchStartY.current;
+    touchStartY.current = null;
+    if (dy > 90) onClose();
+  };
 
   useEffect(() => {
     setText(null);
@@ -133,10 +153,13 @@ export function PreviewModal({ entries, index, onClose, onNavigate }: {
   }
 
   return (
-    <div className="fixed inset-0 z-[90] flex flex-col bg-slate-950/95 animate-fade-in">
-      <div className="flex h-12 shrink-0 items-center gap-2 px-3 text-slate-200">
-        <button onClick={onClose} className="rounded-lg p-1.5 hover:bg-white/10" aria-label="Close preview">
-          <X size={18} />
+    <div className="fixed inset-0 z-[90] flex flex-col bg-slate-950/95 animate-fade-in"
+      onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      <div className="safe-top-fallback flex min-h-12 shrink-0 items-center gap-2 px-3 pt-2 text-slate-200">
+        <button onClick={onClose}
+          className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-2 text-sm font-medium hover:bg-white/20"
+          aria-label="Close preview">
+          <X size={18} /> <span className="hidden xs:inline">Close</span>
         </button>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{entry.name}</div>
