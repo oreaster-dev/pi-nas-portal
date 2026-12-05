@@ -83,6 +83,86 @@ EOF
 [[ $EUID -eq 0 ]] || die "Please run with sudo:
   curl -fsSL ${RAW_BASE}/install.sh | sudo bash"
 
+# Fetch the latest source into $SRC_DIR (set globally by this function).
+fetch_source() {
+  if [[ -n "${PINAS_SRC:-}" && -d "${PINAS_SRC}/backend" ]]; then
+    SRC_DIR="$PINAS_SRC"; return
+  fi
+  local self_dir
+  self_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-}")" && pwd)"
+  if [[ -f "$self_dir/backend/requirements.txt" ]]; then SRC_DIR="$self_dir"; return; fi
+  if [[ -f "$self_dir/../backend/requirements.txt" ]]; then SRC_DIR="$(dirname "$self_dir")"; return; fi
+  local tmp tar
+  tmp="$(mktemp -d)"; tar="$tmp/src.tar.gz"
+  if curl -fsSL "https://codeload.github.com/${REPO}/tar.gz/refs/heads/main" -o "$tar" 2>/dev/null; then :; else
+    local token=""; have gh && token="$(gh auth token 2>/dev/null || true)"
+    [[ -n "$token" ]] && curl -fsSL -H "Authorization: Bearer ${token}" \
+      -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/${REPO}/tarball/main" -o "$tar" || true
+  fi
+  [[ -s "$tar" ]] || die "Could not download ${REPO} (repo private and not authenticated?)."
+  mkdir -p "$tmp/extract" && tar -xzf "$tar" -C "$tmp/extract"
+  SRC_DIR="$(find "$tmp/extract" -mindepth 1 -maxdepth 1 -type d | head -1)"
+  [[ -f "$SRC_DIR/backend/requirements.txt" ]] || die "Downloaded archive is not the app."
+}
+
+# In-place update: refresh code + web UI, keep config/data, restart service.
+_do_update() {
+  info "Fetching latest version…"
+  fetch_source
+  ok "Source: $SRC_DIR"
+  info "Updating application files in ${APP_DIR}…"
+  # Refresh backend code and frontend, but keep the venv and any local config.
+  rm -rf "$APP_DIR/backend/app"
+  cp -r "$SRC_DIR/backend/app" "$APP_DIR/backend/"
+  [[ -f "$SRC_DIR/backend/requirements.txt" ]] && cp "$SRC_DIR/backend/requirements.txt" "$APP_DIR/backend/"
+  rm -rf "$APP_DIR/frontend"
+  cp -r "$SRC_DIR/frontend" "$APP_DIR/"
+  rm -rf "$APP_DIR/frontend/node_modules"
+  cp -r "$SRC_DIR/scripts" "$APP_DIR/" 2>/dev/null || true
+  chmod 0755 "$APP_DIR/scripts/pinas-helper" 2>/dev/null || true
+
+  info "Updating Python dependencies…"
+  if [[ ! -x "$APP_DIR/backend/.venv/bin/pip" ]]; then
+    info "Recreating Python virtual environment…"
+    python3 -m venv "$APP_DIR/backend/.venv"
+  fi
+  "$APP_DIR/backend/.venv/bin/pip" install --quiet --upgrade pip >/dev/null 2>&1 || true
+  "$APP_DIR/backend/.venv/bin/pip" install --quiet -r "$APP_DIR/backend/requirements.txt"
+  # Keep PAM support present if config uses it.
+  if grep -qE '^PINAS_AUTH_PROVIDER=pam' "$CONF_DIR/config.env"; then
+    "$APP_DIR/backend/.venv/bin/pip" install --quiet python-pam || true
+    getent group shadow >/dev/null 2>&1 && usermod -aG shadow "$APP_USER" || true
+  fi
+
+  # Web UI: prefer bundled dist.zip, else keep existing dist, else build.
+  if [[ -f "$APP_DIR/frontend/dist.zip" ]]; then
+    info "Updating web UI from bundled dist.zip…"
+    rm -rf "$APP_DIR/frontend/dist"
+    mkdir -p "$APP_DIR/frontend/dist"
+    (cd "$APP_DIR/frontend" && python3 -c "import zipfile; zipfile.ZipFile('dist.zip').extractall('dist')")
+    ok "Web UI updated"
+  elif [[ -d "$APP_DIR/frontend/dist" ]]; then
+    ok "Keeping existing web UI build"
+  elif have npm; then
+    info "Building web UI…"
+    (cd "$APP_DIR/frontend" && npm install --no-audit --no-fund && npm run build) \
+      || die "Frontend build failed"
+  else
+    warn "No web UI present and npm unavailable — UI may be stale."
+  fi
+
+  chown -R root:"$APP_USER" "$APP_DIR"
+  info "Restarting the portal…"
+  systemctl restart pi-nas-portal || die "Restart failed — check: journalctl -u pi-nas-portal -n 30"
+  sleep 2
+  systemctl is-active --quiet pi-nas-portal \
+    && ok "Updated and running on port ${EXISTING_PORT}" \
+    || die "Service did not come back up — check: journalctl -u pi-nas-portal -n 30"
+  echo
+  ok "Update complete. Reopen the portal app on your phone (fully close it first) to load the new UI."
+}
+
 banner
 
 # ---------------------------------------------------------------- preflight
@@ -100,6 +180,28 @@ if systemctl is-active --quiet smbd 2>/dev/null; then
   ok "Samba (smbd) is running — it will NOT be modified or restarted"
 else
   warn "smbd not running (the portal works anyway; Samba pages will show it)"
+fi
+
+# --- existing install? ---------------------------------------------------------
+EXISTING=0
+EXISTING_PORT="8080"
+if [[ -d "$APP_DIR" ]] && [[ -f "$CONF_DIR/config.env" ]]; then
+  EXISTING=1
+  EXISTING_PORT="$(grep -E '^PINAS_PORT=' "$CONF_DIR/config.env" | cut -d= -f2 | tr -dc '0-9')"
+  EXISTING_PORT="${EXISTING_PORT:-8080}"
+fi
+
+if [[ "$EXISTING" -eq 1 ]]; then
+  echo
+  ok "Existing Pi NAS Portal detected at ${APP_DIR} (port ${EXISTING_PORT})"
+  if [[ "$ASK" -eq 0 ]] || ask_yn "Update it to the latest version and restart? (keeps your config, accounts & data)" "y"; then
+    info "Updating in place — your configuration, accounts, and cached data are preserved."
+    PORT="$EXISTING_PORT"
+    _do_update   # defined below; performs the update and exits
+    exit 0
+  else
+    die "Aborted — your existing install was not changed."
+  fi
 fi
 
 # ============================================================== THE WIZARD
@@ -195,44 +297,7 @@ ask_yn "Install with these settings?" "y" || die "Aborted — nothing was instal
 # ============================================================== INSTALL
 # --- source tree ---------------------------------------------------------------
 info "Fetching the application…"
-fetch_tarball() {  # works for public repos via codeload, private via authenticated API
-  local out="$1"
-  if curl -fsSL "https://codeload.github.com/${REPO}/tar.gz/refs/heads/main" -o "$out" 2>/dev/null; then
-    return 0
-  fi
-  # Private repo path: use the GitHub CLI's token if available.
-  local token=""
-  if have gh; then token="$(gh auth token 2>/dev/null || true)"; fi
-  if [[ -n "$token" ]]; then
-    curl -fsSL -H "Authorization: Bearer ${token}" -H "Accept: application/vnd.github+json" \
-      "https://api.github.com/repos/${REPO}/tarball/main" -o "$out" && return 0
-  fi
-  return 1
-}
-
-if [[ -n "${PINAS_SRC:-}" && -d "${PINAS_SRC}/backend" ]]; then
-  SRC_DIR="$PINAS_SRC"
-elif [[ -f "$(dirname "${BASH_SOURCE[0]:-}")/../backend/requirements.txt" ]] || \
-     [[ -f "$(dirname "${BASH_SOURCE[0]:-}")/backend/requirements.txt" ]]; then
-  SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-}")" && pwd)"
-  [[ -f "$SRC_DIR/backend/requirements.txt" ]] || SRC_DIR="$(dirname "$SRC_DIR")"
-else
-  TMP_CLONE="$(mktemp -d)"
-  local_tar="$TMP_CLONE/src.tar.gz"
-  if fetch_tarball "$local_tar"; then
-    mkdir -p "$TMP_CLONE/extract"
-    tar -xzf "$local_tar" -C "$TMP_CLONE/extract"
-    SRC_DIR="$(find "$TMP_CLONE/extract" -mindepth 1 -maxdepth 1 -type d | head -1)"
-    [[ -f "$SRC_DIR/backend/requirements.txt" ]] || die "Downloaded archive did not contain the application."
-  elif have git && git clone --depth 1 "$REPO_URL" "$TMP_CLONE/pi-nas-portal" >/dev/null 2>&1; then
-    SRC_DIR="$TMP_CLONE/pi-nas-portal"
-  else
-    die "Could not download ${REPO}.
-  The repository may be private. Either:
-    • make it public on GitHub (Settings → General → Danger Zone → Change visibility), or
-    • authenticate first:  gh auth login   then re-run this installer."
-  fi
-fi
+fetch_source
 ok "Source: ${SRC_DIR}"
 
 # --- service account --------------------------------------------------------------
