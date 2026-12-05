@@ -122,6 +122,17 @@ _do_update() {
   cp -r "$SRC_DIR/scripts" "$APP_DIR/" 2>/dev/null || true
   chmod 0755 "$APP_DIR/scripts/pinas-helper" 2>/dev/null || true
 
+  # Refresh the systemd unit (picks up hardening fixes e.g. terminal su/sudo),
+  # preserving the configured storage path in ReadWritePaths.
+  local_storage_path="$(grep -E '^PINAS_STORAGE_ROOTS=' "$CONF_DIR/config.env" 2>/dev/null \
+    | sed -E 's/.*"path"\s*:\s*"([^"]+)".*/\1/' | head -1)"
+  local_storage_path="${local_storage_path:-/srv/nas}"
+  sed -e "s|User=pinas|User=${APP_USER}|" \
+      -e "s|ReadWritePaths=/var/lib/pi-nas-portal /srv/nas|ReadWritePaths=${DATA_DIR} ${local_storage_path}|" \
+      "$SRC_DIR/deploy/pi-nas-portal.service" > /etc/systemd/system/pi-nas-portal.service
+  systemctl daemon-reload || true
+  ok "Updated systemd unit (terminal can now su/sudo)"
+
   info "Updating Python dependencies…"
   if [[ ! -x "$APP_DIR/backend/.venv/bin/pip" ]]; then
     info "Recreating Python virtual environment…"

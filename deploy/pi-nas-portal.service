@@ -17,7 +17,11 @@ Restart=on-failure
 RestartSec=3
 
 # --- Hardening ---------------------------------------------------------------
-NoNewPrivileges=true
+# The built-in Terminal runs a shell as this service account and is expected to
+# let an admin elevate with `su -` / `sudo` inside it, so we must NOT set
+# NoNewPrivileges or RestrictSUIDSGID (those break setuid elevation and cause
+# "su: cannot set groups: Operation not permitted"). The shell is still a
+# normal unprivileged login until the admin authenticates.
 PrivateTmp=true
 ProtectSystem=full
 # Storage roots need write access for uploads/file ops; list them here.
@@ -27,10 +31,7 @@ ProtectHome=read-only
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictSUIDSGID=true
 LockPersonality=true
-# The backend needs to read smb.conf and run samba tools when admin is enabled.
-CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target
