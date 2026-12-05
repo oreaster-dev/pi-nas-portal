@@ -16,7 +16,6 @@ from ..db import Database, now
 from ..errors import ApiError, bad_request, conflict, forbidden, unauthorized
 from ..security import (hash_password, hash_token, new_token, valid_username,
                         validate_password_strength, verify_password)
-from .credential_store import store_login_password, take_login_password
 
 
 class AuthService:
@@ -128,11 +127,6 @@ class AuthService:
             (hash_token(token), user["username"], csrf, now(), now() + ttl, ip, user_agent[:256]),
         )
         self._cleanup_sessions()
-        # Hold the just-verified password in memory (encrypted, never persisted)
-        # so the web Terminal can drop into the user's own Linux account when
-        # the username matches a system account. Nothing is written to disk,
-        # the database, or logs.
-        store_login_password(token, user["username"], password)
         return {"token": token, "csrf_token": csrf, "user": self._public(user)}
 
     def _login_app(self, username: str, password: str) -> dict:
@@ -223,13 +217,6 @@ class AuthService:
     def logout(self, token: str | None) -> None:
         if token:
             self.db.execute("DELETE FROM sessions WHERE token_hash=?", (hash_token(token),))
-            take_login_password(token)  # drop the in-memory credential
-
-    def take_session_password(self, token: str | None, username: str) -> str | None:
-        """Pop the in-memory login password for terminal auto-login."""
-        if not token:
-            return None
-        return take_login_password(token, expected_username=username)
 
     def _cleanup_sessions(self) -> None:
         self.db.execute("DELETE FROM sessions WHERE expires_at<?", (now(),))

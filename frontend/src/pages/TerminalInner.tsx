@@ -10,19 +10,11 @@ import { Button, Card } from "../components/ui";
 export default function TerminalInner() {
   const { user } = useAuth();
   const containerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "closed" | "error">("idle");
   const [error, setError] = useState("");
-
-  const send = (data: string) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(data));
-  };
-
-  const focusInput = () => inputRef.current?.focus();
 
   const connect = async () => {
     setStatus("connecting");
@@ -32,19 +24,22 @@ export default function TerminalInner() {
       const { ticket } = await api.post<{ ticket: string }>("/api/system/terminal/ticket");
       const term = new XTerm({
         cursorBlink: true,
-        fontSize: 14,
+        fontSize: 15,
         fontFamily: "JetBrains Mono, Menlo, Consolas, monospace",
         theme: {
           background: "#0b1220", foreground: "#e2e8f0", cursor: "#599fff",
           selectionBackground: "#1d5bf555",
         },
         scrollback: 5000,
+        // Keep the helper textarea from scrolling the page when focused.
+        scrollOnUserInput: true,
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(containerRef.current!);
       termRef.current = term;
       fitRef.current = fit;
+      term.attachCustomKeyEventHandler(() => true); // accept all keys incl. mobile
 
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${location.host}/api/system/terminal/ws?ticket=${encodeURIComponent(ticket)}`);
@@ -63,51 +58,15 @@ export default function TerminalInner() {
       term.onResize(({ cols, rows }) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
       });
-      term.onData((d) => send(d)); // hardware keyboards / control keys
+      term.onData((d) => { if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d)); });
 
-      // Tapping anywhere on the terminal focuses the hidden input.
-      containerRef.current!.addEventListener("mousedown", focusInput);
-      containerRef.current!.addEventListener("touchstart", focusInput, { passive: true });
-      // Native beforeinput listener (React's synthetic onBeforeInput is unreliable).
-      const inp = inputRef.current;
-      const onBI = (ev: Event) => {
-        const e = ev as InputEvent;
-        const it = e.inputType;
-        if (it === "insertText" && e.data) send(e.data);
-        else if (it === "insertLineBreak" || it === "insertParagraph") send("\r");
-        else if (it === "deleteContentBackward") send("\x7f");
-        else if (it === "deleteContentForward") send("\x1b[3~");
-        else if (it === "insertFromPaste" && e.data) send(e.data);
-        else return;
-        e.preventDefault();
-        if (inp) inp.value = "";
-      };
-      inp?.addEventListener("beforeinput", onBI);
-      focusInput();
-      // store for cleanup
-      (containerRef.current as any).__bi = onBI;
+      // Tap to focus and raise the keyboard without jumping the page.
+      containerRef.current!.addEventListener("mousedown", (e) => { e.preventDefault(); term.focus(); });
+      term.focus();
     } catch (e) {
       setStatus("error");
       setError((e as ApiError).message);
     }
-  };
-
-  const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    // Control / non-text keys that don't produce beforeinput.
-    if (e.key === "Enter") { send("\r"); e.preventDefault(); }
-    else if (e.key === "Tab") { send("\t"); e.preventDefault(); }
-    else if (e.key === "Escape") { send("\x1b"); e.preventDefault(); }
-    else if (e.key === "Backspace") { send("\x7f"); e.preventDefault(); }
-    else if (e.ctrlKey && e.key.length === 1) {
-      const c = e.key.toLowerCase();
-      if (c >= "a" && c <= "z") { send(String.fromCharCode(c.charCodeAt(0) - 96)); e.preventDefault(); }
-    }
-  };
-  const onInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const text = e.clipboardData.getData("text");
-    if (text) send(text);
-    e.currentTarget.value = "";
-    e.preventDefault();
   };
 
   const copySelection = () => {
@@ -117,8 +76,9 @@ export default function TerminalInner() {
   const pasteFromClipboard = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) send(text);
-    } catch { focusInput(); }
+      const ws = wsRef.current;
+      if (text && ws && ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(text));
+    } catch { termRef.current?.focus(); }
   };
 
   useEffect(() => {
@@ -161,29 +121,17 @@ export default function TerminalInner() {
         </div>
       </div>
       <p className="text-xs text-slate-400">
-        Signed in as <b>{user?.username}</b> — a real shell on this Pi with your normal
-        privileges. Tap the terminal and type.
+        Hi <b>{user?.username}</b> — a shell on this Pi (runs as the portal's service
+        account). For your own account, type <code className="font-mono">su - {user?.username}</code> or{" "}
+        <code className="font-mono">ssh {user?.username}@localhost</code> and your normal password.
       </p>
       {error && (
         <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">
           {error}
         </div>
       )}
-      <Card className="relative min-h-0 flex-1 overflow-hidden p-2">
+      <Card className="min-h-0 flex-1 overflow-hidden p-2">
         <div ref={containerRef} className="h-full w-full rounded-lg" />
-        {/* Invisible input that drives the terminal (handles mobile keyboards/paste) */}
-        <input
-          ref={inputRef}
-          defaultValue=""
-          onKeyDown={onInputKeyDown}
-          onPaste={onInputPaste}
-          autoCapitalize="off"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-label="Terminal keyboard input"
-          className="absolute bottom-0 left-0 h-1 w-1 opacity-0"
-        />
       </Card>
     </div>
   );
