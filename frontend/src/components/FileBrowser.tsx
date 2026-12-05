@@ -2,9 +2,9 @@ import {
   useCallback, useEffect, useMemo, useRef, useState,
 } from "react";
 import {
-  ArrowLeft, CheckSquare, ChevronRight, Copy, Download, FolderInput, FolderPlus,
-  Grid, Heart, Info, LayoutList, MoreVertical, Pencil, RefreshCw, Scissors,
-  Search, Square, Trash2, Upload, X,
+  ArrowLeft, ArrowRight, CheckSquare, ChevronRight, Copy, Download, FolderInput,
+  FolderPlus, Grid, Heart, Info, LayoutList, MoreVertical, Pencil, RefreshCw,
+  Scissors, Search, Square, Trash2, Upload, X,
 } from "lucide-react";
 import { api, downloadUrl, thumbUrl, uploadChunk, zipUrl, ApiError } from "../api/client";
 import { baseName, formatBytes, formatDate, joinPath, parentPath } from "../lib/format";
@@ -58,6 +58,10 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
   const [order, setOrder] = useState<"asc" | "desc">("asc");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectMode, setSelectMode] = useState(false);
+  // back/forward navigation history
+  const historyRef = useRef<string[]>([initialPath ?? ""]);
+  const historyIdx = useRef(0);
+  const navFromHistory = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number; entry: Entry | null } | null>(null);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [clipboard, setClipboard] = useState<{ paths: string[]; cut: boolean } | null>(null);
@@ -114,6 +118,34 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
   }, [root, path, sort, order]);
 
   useEffect(() => { setSearchResults(null); void load(); }, [load]);
+
+  // record navigation history for back/forward
+  useEffect(() => {
+    if (navFromHistory.current) { navFromHistory.current = false; return; }
+    const cur = historyRef.current[historyIdx.current];
+    if (path !== cur) {
+      historyRef.current = historyRef.current.slice(0, historyIdx.current + 1);
+      historyRef.current.push(path);
+      historyIdx.current = historyRef.current.length - 1;
+    }
+  }, [path]);
+
+  const goBack = () => {
+    if (historyIdx.current > 0) {
+      historyIdx.current -= 1;
+      navFromHistory.current = true;
+      setPath(historyRef.current[historyIdx.current]);
+    }
+  };
+  const goForward = () => {
+    if (historyIdx.current < historyRef.current.length - 1) {
+      historyIdx.current += 1;
+      navFromHistory.current = true;
+      setPath(historyRef.current[historyIdx.current]);
+    }
+  };
+  const canBack = historyIdx.current > 0;
+  const canFwd = historyIdx.current < historyRef.current.length - 1;
 
   // ------------------------------------------------------------ search
   useEffect(() => {
@@ -392,41 +424,53 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
 
   return (
     <div ref={containerRef} className={`relative flex h-full flex-col ${dragActive ? "drop-active" : ""}`}>
-      {/* toolbar */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-800">
+      {/* toolbar — row 1: navigation (back/forward, share, breadcrumbs) */}
+      <div className="flex items-center gap-1 border-b border-slate-200 px-2 py-1.5 dark:border-slate-800">
+        <button onClick={goBack} disabled={!canBack} aria-label="Back"
+          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/60 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800">
+          <ArrowLeft size={16} />
+        </button>
+        <button onClick={goForward} disabled={!canFwd} aria-label="Forward"
+          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/60 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800">
+          <ArrowRight size={16} />
+        </button>
         <Select value={root} onChange={(e) => { setRoot(e.target.value); setPath(""); }}
-          className="w-auto min-w-[120px] py-1.5 text-sm" aria-label="Storage root">
+          className="w-auto max-w-[110px] shrink-0 py-1 text-sm" aria-label="Storage root">
           {roots.map((r) => (
             <option key={r.name} value={r.name} disabled={!r.exists}>
-              {r.label}{r.read_only ? " (read-only)" : ""}
+              {r.label}{r.read_only ? " (ro)" : ""}
             </option>
           ))}
         </Select>
 
-        <nav className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-sm"
+        <nav className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           aria-label="Breadcrumbs">
           <button onClick={() => setPath("")}
-            className="shrink-0 rounded px-1.5 py-1 font-medium text-slate-500 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:bg-slate-800">
+            className="shrink-0 rounded px-1.5 py-1 font-medium text-accent-600 hover:bg-slate-200/60 dark:text-accent-400 dark:hover:bg-slate-800">
             {root || "…"}
           </button>
           {crumbs.map((c, i) => (
             <span key={i} className="flex shrink-0 items-center gap-0.5">
               <ChevronRight size={13} className="text-slate-300 dark:text-slate-600" />
               <button onClick={() => setPath(crumbs.slice(0, i + 1).join("/"))}
-                className="max-w-[140px] truncate rounded px-1.5 py-1 text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800">
+                className={`max-w-[120px] truncate rounded px-1.5 py-1 hover:bg-slate-200/60 dark:hover:bg-slate-800
+                  ${i === crumbs.length - 1 ? "font-semibold text-slate-700 dark:text-slate-200" : "text-slate-500 dark:text-slate-400"}`}>
                 {c}
               </button>
             </span>
           ))}
         </nav>
+      </div>
 
+      {/* toolbar — row 2: view/sort/actions */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 px-2 py-1.5 dark:border-slate-800">
         {searchResults !== null ? (
           <Button size="sm" variant="secondary" onClick={() => setSearchResults(null)}>
             <X size={14} /> Clear search
           </Button>
         ) : (
           <>
-            <Dropdown align="right"
+            <Dropdown align="left"
               trigger={<Button size="sm" variant="ghost">
                 Sort: {sort} {order === "desc" ? "↓" : "↑"}
               </Button>}
@@ -453,7 +497,7 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
               <CheckSquare size={14} /> <span className="hidden sm:inline">Select</span>
             </Button>
             {!readOnly && (
-              <>
+              <div className="ml-auto flex items-center gap-1.5">
                 <Button size="sm" variant="outline" onClick={() => setMkdirOpen(true)}>
                   <FolderPlus size={14} /> <span className="hidden sm:inline">New folder</span>
                 </Button>
@@ -467,7 +511,7 @@ export function FileBrowser({ initialRoot, initialPath, searchQuery }: {
                     <Upload size={14} /> <span className="hidden sm:inline">Upload</span>
                   </span>
                 </label>
-              </>
+              </div>
             )}
           </>
         )}
