@@ -23,7 +23,10 @@ def login(body: LoginRequest, request: Request, response: Response):
     key = f"{ip}|{body.username.lower()}"
     if not _limiter.allow(key, settings.login_rate_limit, settings.login_rate_window_sec):
         audit.log(body.username, "auth.login.rate_limited", "", ip)
-        raise too_large("Too many login attempts. Try again later.", "rate_limited")
+        wait = _limiter.retry_after(key, settings.login_rate_window_sec)
+        raise too_large(
+            f"Too many login attempts. Please wait about {wait} seconds and try again.",
+            "rate_limited")
     try:
         result = auth.login(body.username, body.password, ip,
                             request.headers.get("user-agent", ""))
