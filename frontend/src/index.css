@@ -67,3 +67,11 @@ body {
 .drop-active {
   @apply outline-dashed outline-2 outline-accent-500 bg-accent-50/60 dark:bg-accent-950/40;
 }
+
+/* Push fixed/standalone UI below the device notch & status bar (iOS/Android PWA) */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.safe-top-fallback {
+  padding-top: max(env(safe-area-inset-top, 0px), 12px);
+}

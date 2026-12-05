@@ -20,6 +20,15 @@ interface Overview {
   recent_audit?: { ts: number; username: string; action: string; detail: string }[];
 }
 
+function tempStatus(c: number | null): string {
+  if (c === null) return "SoC thermal zone";
+  // Pi throttles at ~85°C; 50–65°C is a normal idle range for Pi 4/5.
+  if (c < 70) return "SoC · normal";
+  if (c < 80) return "SoC · warm";
+  if (c < 85) return "SoC · hot";
+  return "SoC · throttling!";
+}
+
 function StatCard({ icon, label, value, sub }: {
   icon: React.ReactNode; label: string; value: React.ReactNode; sub?: React.ReactNode;
 }) {
@@ -89,7 +98,7 @@ export default function Dashboard() {
           sub={`${formatBytes(data.memory.used)} of ${formatBytes(data.memory.total)}`} />
         <StatCard icon={<Thermometer size={18} />} label="Temperature"
           value={data.temperature_c !== null ? `${data.temperature_c}°C` : "N/A"}
-          sub="SoC thermal zone" />
+          sub={tempStatus(data.temperature_c)} />
         <StatCard icon={<Network size={18} />} label="Network"
           value={<span className="text-base">↓ {formatRate(data.network.rx_rate)} · ↑ {formatRate(data.network.tx_rate)}</span>}
           sub={`total ↓ ${formatBytes(data.network.rx_bytes)} · ↑ ${formatBytes(data.network.tx_bytes)}`} />

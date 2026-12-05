@@ -40,7 +40,7 @@ export default function Login() {
   };
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-gradient-to-br from-slate-100 via-slate-50 to-accent-50 p-4 dark:from-slate-950 dark:via-slate-950 dark:to-accent-950/30">
+    <div className="safe-top-fallback flex min-h-full items-center justify-center bg-gradient-to-br from-slate-100 via-slate-50 to-accent-50 p-4 dark:from-slate-950 dark:via-slate-950 dark:to-accent-950/30">
       <div className="card w-full max-w-sm p-8 shadow-pop animate-slide-up">
         <div className="mb-6 flex flex-col items-center gap-2 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-600 text-white shadow-lg">
