@@ -100,22 +100,25 @@ async def terminal_ws(ws: WebSocket, ticket: str = ""):
     deps.get_audit().log(username, "terminal.open",
                          f"pid={pid} user={target_user or 'service'}")
     _set_winsize(fd, 80, 24)
-    os.set_blocking(fd, False)
 
-    # If we're switching to the user's own account, feed the login password.
+    # If switching to the user's own account, do the su password handshake
+    # BEFORE any output is forwarded, so the "Password:" prompt is echoed once
+    # and the terminal isn't left looking "stuck" on a reprinting prompt.
     if target_user:
         pwd = deps.get_auth().take_session_password(
             _session_token_from_ws(ws), username)
         if pwd:
-            _su_feed_password(fd, pwd)
+            _su_handshake(fd, pwd)
         else:
-            # No stored password (e.g. session restored): stop the su prompt
-            # and fall back to a plain shell so the terminal stays usable.
+            # No stored password (restored session): cancel su and drop to the
+            # service shell so the terminal stays usable.
             try:
-                os.write(fd, b"\x03")  # Ctrl-C the su password prompt
+                os.write(fd, b"\x03")
+                time.sleep(0.2)
             except OSError:
                 pass
 
+    os.set_blocking(fd, False)
     loop = asyncio.get_running_loop()
     out_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=512)
 
@@ -228,29 +231,51 @@ def _session_token_from_ws(ws: WebSocket) -> str | None:
     return None
 
 
-def _su_feed_password(fd: int, password: str) -> None:
-    """Wait for su's password prompt and write the password (memory only).
+def _su_handshake(fd: int, password: str) -> None:
+    """Synchronously complete the `su -` password prompt before output streams.
 
-    Runs in a short-lived thread; the password never touches disk, DB, or logs.
+    Reads until the prompt appears, writes the password (memory only), then
+    drains until the login shell's first prompt so the client sees a clean,
+    already-logged-in terminal. Runs before the async reader is attached.
     """
-    def _feed() -> None:
+    try:
+        os.set_blocking(fd, True)
+        os.set_blocking(fd, False)
         deadline = time.time() + 8
         buf = b""
-        while time.time() < deadline:
+        # 1) wait for the password prompt
+        while time.time() < deadline and b"assword" not in buf.lower():
             try:
                 chunk = os.read(fd, 1024)
+                if chunk:
+                    buf += chunk
+            except BlockingIOError:
+                time.sleep(0.05)
             except OSError:
                 return
-            if not chunk:
-                return
-            buf += chunk
-            low = buf.lower()
-            if b"password" in low or b"authentication failure" in low:
-                break
-            time.sleep(0.05)
+        # 2) send the password
         try:
             os.write(fd, password.encode() + b"\n")
         except OSError:
             return
-
-    threading.Thread(target=_feed, daemon=True).start()
+        # 3) drain until the shell prompt settles (or auth failure)
+        buf = b""
+        settle = time.time() + 6
+        last = time.time()
+        while time.time() < settle:
+            try:
+                chunk = os.read(fd, 1024)
+            except BlockingIOError:
+                if time.time() - last > 0.6:
+                    break
+                time.sleep(0.05)
+                continue
+            except OSError:
+                break
+            if chunk:
+                buf += chunk
+                last = time.time()
+                if b"failure" in buf.lower():
+                    break
+    except OSError:
+        pass

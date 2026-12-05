@@ -10,19 +10,15 @@ import { Button, Card } from "../components/ui";
 export default function TerminalInner() {
   const { user } = useAuth();
   const containerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const lastValue = useRef("");
   const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "closed" | "error">("idle");
   const [error, setError] = useState("");
 
   const send = (data: string) => {
     const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(new TextEncoder().encode(data));
-    }
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(data));
   };
 
   const connect = async () => {
@@ -46,7 +42,6 @@ export default function TerminalInner() {
       term.open(containerRef.current!);
       termRef.current = term;
       fitRef.current = fit;
-      term.onData((d) => send(d)); // hardware keyboards / control keys
 
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${location.host}/api/system/terminal/ws?ticket=${encodeURIComponent(ticket)}`);
@@ -65,58 +60,15 @@ export default function TerminalInner() {
       term.onResize(({ cols, rows }) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
       });
+      // All keystrokes (including the password prompt) go straight to the PTY.
+      term.onData((d) => send(d));
 
-      containerRef.current!.addEventListener("click", () => inputRef.current?.focus());
-      inputRef.current?.focus();
+      // Tap the terminal to focus & raise the on-screen keyboard.
+      containerRef.current!.addEventListener("click", () => term.focus());
+      term.focus();
     } catch (e) {
       setStatus("error");
       setError((e as ApiError).message);
-    }
-  };
-
-  // Hidden input bridge: diff the value to emit keystrokes (mobile keyboards, IME, paste).
-  const onInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    const prev = lastValue.current;
-    if (val.length > prev.length && val.startsWith(prev)) {
-      send(val.slice(prev.length));
-    } else if (val.length < prev.length) {
-      send("\x7f".repeat(prev.length - val.length));
-    } else {
-      send(val);
-      e.target.value = "";
-      lastValue.current = "";
-      return;
-    }
-    lastValue.current = val;
-  };
-  const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      send("\r");
-      e.currentTarget.value = "";
-      lastValue.current = "";
-      e.preventDefault();
-    } else if (e.key === "Tab") {
-      send("\t");
-      e.preventDefault();
-    } else if (e.key === "Escape") {
-      send("\x1b");
-      e.preventDefault();
-    } else if (e.ctrlKey && e.key.length === 1) {
-      const c = e.key.toLowerCase();
-      if (c >= "a" && c <= "z") {
-        send(String.fromCharCode(c.charCodeAt(0) - 96));
-        e.preventDefault();
-      }
-    }
-  };
-  const onInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const text = e.clipboardData.getData("text");
-    if (text) {
-      send(text);
-      e.currentTarget.value = "";
-      lastValue.current = "";
-      e.preventDefault();
     }
   };
 
@@ -128,9 +80,7 @@ export default function TerminalInner() {
     try {
       const text = await navigator.clipboard.readText();
       if (text) send(text);
-    } catch {
-      inputRef.current?.focus();
-    }
+    } catch { /* clipboard read needs permission; user can long-press paste */ }
   };
 
   useEffect(() => {
@@ -174,28 +124,14 @@ export default function TerminalInner() {
       </div>
       <p className="text-xs text-slate-400">
         Signed in as <b>{user?.username}</b> — a real shell on this Pi with your normal
-        privileges. Tap the terminal, then type in the box below it.
+        privileges. Tap the terminal and type directly.
       </p>
       {error && (
         <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">
           {error}
         </div>
       )}
-      <Card className="relative min-h-0 flex-1 overflow-hidden p-2">
-        <input
-          ref={inputRef}
-          defaultValue=""
-          onChange={onInputChange}
-          onKeyDown={onInputKeyDown}
-          onPaste={onInputPaste}
-          autoCapitalize="off"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-label="Terminal input"
-          className="absolute bottom-2 left-2 z-10 h-8 w-2/3 rounded-md border border-slate-600 bg-slate-900/80 px-2 font-mono text-xs text-slate-200 opacity-40 focus:opacity-100 focus:outline-none"
-          placeholder="type here…"
-        />
+      <Card className="min-h-0 flex-1 overflow-hidden p-2">
         <div ref={containerRef} className="h-full w-full rounded-lg" />
       </Card>
     </div>
