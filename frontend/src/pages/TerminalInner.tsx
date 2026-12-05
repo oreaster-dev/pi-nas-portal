@@ -227,17 +227,13 @@ export default function TerminalInner() {
           {error}
         </div>
       )}
-      {/* Terminal: definite capped height so output scrolls internally on all screens */}
-      <Card className="flex flex-col overflow-hidden p-0">
-        {/* output pane — capped height; scrolls internally, never pushes input off screen */}
+      {/* Terminal: compact pane that scrolls internally; small on phones so the
+          input stays visible and reachable above the on-screen keyboard. */}
+      <Card className="flex shrink-0 flex-col overflow-hidden p-0">
+        {/* output pane — fixed, scrollable; small enough that output+input fit together */}
         <div ref={outRef}
-          className="overflow-y-auto overflow-x-hidden bg-slate-950 p-3 font-mono text-[13px] leading-relaxed text-slate-100"
-          style={{
-            height: "calc(100dvh - 340px)",
-            minHeight: "220px",
-            overscrollBehavior: "contain",
-            WebkitOverflowScrolling: "touch",
-          }}
+          className="h-[38dvh] overflow-y-auto overflow-x-hidden bg-slate-950 p-3 font-mono text-[13px] leading-relaxed text-slate-100 sm:h-[52dvh]"
+          style={{ overscrollBehavior: "contain", WebkitOverflowScrolling: "touch" }}
           onClick={() => inputRef.current?.focus()}>
           <pre className="whitespace-pre-wrap break-words">{lines || "Connecting…"}</pre>
         </div>
