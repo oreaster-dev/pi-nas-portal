@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""pinas-helper — the ONLY privileged write path for Pi NAS Portal.
+
+Usage (invoked via sudo by the unprivileged portal service account):
+    pinas-helper write-smb-conf <candidate-file>
+
+Behavior:
+  1. validates the candidate with testparm (refuses invalid input)
+  2. requires a [global] section
+  3. backs up the current smb.conf next to it (timestamped)
+  4. atomically replaces /etc/samba/smb.conf preserving root ownership
+It does NOT reload/restart Samba; the portal does that via systemctl.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+CONF = os.environ.get("PINAS_SAMBA_CONF_PATH", "/etc/samba/smb.conf")
+
+
+def fail(msg: str, code: int = 1) -> "None":
+    print(f"pinas-helper: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def main() -> None:
+    if len(sys.argv) != 3 or sys.argv[1] != "write-smb-conf":
+        fail("usage: pinas-helper write-smb-conf <candidate-file>", 2)
+    candidate = sys.argv[2]
+    if not os.path.isfile(candidate):
+        fail(f"candidate not found: {candidate}")
+    with open(candidate, errors="replace") as f:
+        content = f.read()
+    if "[global]" not in content:
+        fail("refusing: configuration has no [global] section")
+    res = subprocess.run(["testparm", "-s", candidate],
+                         capture_output=True, text=True, timeout=20)
+    if res.returncode != 0:
+        fail(f"testparm rejected the candidate: {res.stderr.strip()[:400]}")
+
+    if os.path.exists(CONF):
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(CONF, f"{CONF}.pinas-bak-{ts}")
+
+    conf_dir = os.path.dirname(CONF) or "/"
+    fd, tmp = tempfile.mkstemp(dir=conf_dir, prefix=".smb.conf.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
+        os.chown(tmp, 0, 0)
+        os.replace(tmp, CONF)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    print("written")
+
+
+if __name__ == "__main__":
+    main()

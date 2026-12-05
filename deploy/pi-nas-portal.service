@@ -1,0 +1,36 @@
+[Unit]
+Description=Pi NAS Portal — private cloud & Samba management UI
+# Intentionally NOT ordered after/BoundTo smbd: the portal is independent
+# of Samba's lifecycle and must keep running (or stop) regardless of Samba.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pinas
+Group=pinas
+WorkingDirectory=/opt/pi-nas-portal/backend
+EnvironmentFile=-/etc/pi-nas-portal/config.env
+ExecStart=/opt/pi-nas-portal/backend/.venv/bin/python -m uvicorn app.main:app \
+    --host ${PINAS_HOST} --port ${PINAS_PORT} --workers 1
+Restart=on-failure
+RestartSec=3
+
+# --- Hardening ---------------------------------------------------------------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+# Storage roots need write access for uploads/file ops; list them here.
+# (ReadWritePaths is additive to ProtectSystem=full.)
+ReadWritePaths=/var/lib/pi-nas-portal /srv/nas
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# The backend needs to read smb.conf and run samba tools when admin is enabled.
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

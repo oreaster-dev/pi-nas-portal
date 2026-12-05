@@ -1,0 +1,31 @@
+# Optional sudoers fragment for Pi NAS Portal administrative features.
+#
+# The portal works fully WITHOUT sudo for: browsing, uploads, downloads,
+# previews, storage analysis, monitoring, and READ-ONLY Samba inspection.
+#
+# Sudo is only needed when PINAS_SAMBA_ADMIN_ENABLED=true AND you want the
+# portal to actually modify smb.conf / manage Samba users / control the
+# smbd service. Grant the NARROWEST set you need; every rule below maps to
+# a specific portal feature. Install with:
+#   sudo install -m 0440 pi-nas-portal.sudoers /etc/sudoers.d/pi-nas-portal
+#
+# NOTE: the portal backend runs as the unprivileged "pinas" user and builds
+# these commands as fixed argument lists — no shell, no user-controlled
+# command lines. Username arguments are strictly validated server-side.
+
+# Write/replace /etc/samba/smb.conf (needed for share & config management).
+# Implemented via a dedicated helper script, not arbitrary file writes.
+pinas ALL=(root) NOPASSWD: /opt/pi-nas-portal/scripts/pinas-helper write-smb-conf *
+pinas ALL=(root) NOPASSWD: /usr/bin/testparm -s *
+pinas ALL=(root) NOPASSWD: /usr/bin/systemctl reload smbd, \
+    /usr/bin/systemctl reload-or-restart smbd, /usr/bin/systemctl restart smbd, \
+    /usr/bin/systemctl start smbd, /usr/bin/systemctl stop smbd, \
+    /usr/bin/systemctl is-active smbd, /usr/bin/systemctl is-active nmbd
+pinas ALL=(root) NOPASSWD: /usr/bin/smbpasswd -a -s [a-z0-9_.-]*, \
+    /usr/bin/smbpasswd -x [a-z0-9_.-]*, /usr/bin/smbpasswd -e [a-z0-9_.-]*, \
+    /usr/bin/smbpasswd -d [a-z0-9_.-]*, /usr/bin/smbpasswd -s [a-z0-9_.-]*
+pinas ALL=(root) NOPASSWD: /usr/bin/pdbedit -L, /usr/bin/pdbedit -Lv -u [a-z0-9_.-]*
+pinas ALL=(root) NOPASSWD: /usr/sbin/useradd -m -s /bin/bash [a-z0-9_-]*, \
+    /usr/sbin/userdel [a-z0-9_-]*, /usr/sbin/userdel -r [a-z0-9_-]*, \
+    /usr/bin/gpasswd -a [a-z0-9_-]* [a-z0-9_-]*, /usr/bin/gpasswd -d [a-z0-9_-]* [a-z0-9_-]*, \
+    /usr/sbin/groupadd [a-z0-9_-]*
