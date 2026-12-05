@@ -35,6 +35,7 @@ class MeResponse(BaseModel):
     thumbnails_enabled: bool
     auth_provider: str
     setup_required: bool = False
+    pam_available: bool = False
 
 
 class AdminUserCreate(BaseModel):

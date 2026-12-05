@@ -21,7 +21,7 @@ logging.basicConfig(
 logger = logging.getLogger("pinas")
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-CSRF_EXEMPT = {"/api/auth/login", "/api/auth/setup"}
+CSRF_EXEMPT = {"/api/auth/login", "/api/auth/setup", "/api/auth/setup/pam"}
 
 
 def create_app() -> FastAPI:

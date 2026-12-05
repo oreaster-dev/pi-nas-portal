@@ -15,9 +15,11 @@ interface AuthState {
   sambaAdminEnabled: boolean;
   thumbnailsEnabled: boolean;
   authProvider: string;
+  pamAvailable: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   setup: (username: string, password: string, displayName: string) => Promise<void>;
+  setupWithSystemAccount: (username: string, password: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -31,6 +33,7 @@ interface MeResponse {
   thumbnails_enabled: boolean;
   auth_provider: string;
   setup_required: boolean;
+  pam_available: boolean;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -40,12 +43,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sambaAdminEnabled, setSambaAdminEnabled] = useState(false);
   const [thumbnailsEnabled, setThumbnailsEnabled] = useState(true);
   const [authProvider, setAuthProvider] = useState("app");
+  const [pamAvailable, setPamAvailable] = useState(false);
 
   const applyMe = useCallback((me: MeResponse) => {
     setCsrfToken(me.csrf_token);
     setSambaAdminEnabled(me.samba_admin_enabled);
     setThumbnailsEnabled(me.thumbnails_enabled);
     setAuthProvider(me.auth_provider);
+    setPamAvailable(!!me.pam_available);
     if (me.setup_required) {
       setSetupRequired(true);
       setUser(null);
@@ -96,11 +101,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const setupWithSystemAccount = useCallback(
+    async (username: string, password: string) => {
+      await api.post("/api/auth/setup/pam", { username, password });
+      await refresh();
+    },
+    [refresh]
+  );
+
   return (
     <AuthCtx.Provider
       value={{
         user, loading, setupRequired, sambaAdminEnabled, thumbnailsEnabled,
-        authProvider, login, logout, setup, refresh,
+        authProvider, pamAvailable, login, logout, setup, setupWithSystemAccount, refresh,
       }}
     >
       {children}

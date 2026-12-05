@@ -8,6 +8,7 @@ disabled and no existing system configuration is touched.
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -85,6 +86,12 @@ class Settings(BaseSettings):
     @classmethod
     def _parse_roots(cls, v: Any) -> Any:
         if isinstance(v, str):
+            v = v.strip()
+            if v and not v.startswith("["):
+                # Tolerate shell-stripped quotes from sourced env files, e.g.
+                #   [{name:nas,path:/srv/nas}]  ->  [{"name":"nas","path":"/srv/nas"}]
+                v = re.sub(r"([{,]\s*)([A-Za-z_]+)\s*:", r'\1"\2":', v)
+                v = re.sub(r":\s*([^,}\]\"][^,}\]]*?)\s*([,}\]])", r':"\1"\2', v)
             v = json.loads(v)
         return v
 

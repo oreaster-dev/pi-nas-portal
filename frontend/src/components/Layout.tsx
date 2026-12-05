@@ -181,10 +181,10 @@ export function Layout({ children }: { children: ReactNode }) {
             aria-label="Open menu">
             <Menu size={19} />
           </button>
-          <form onSubmit={submitSearch} className="relative hidden max-w-md flex-1 sm:block">
+          <form onSubmit={submitSearch} className="relative min-w-0 max-w-md flex-1">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search files…"
+              placeholder="Search files…" enterKeyHint="search"
               className="input py-1.5 pl-9 text-sm" />
           </form>
           <div className="ml-auto flex items-center gap-1.5">

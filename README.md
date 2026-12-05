@@ -41,6 +41,9 @@ never modifies your Samba setup unless you explicitly opt in.
 **Platform**
 - Dashboard: CPU, memory, temperature, network, uptime, load, Pi model
 - Dark & light themes, responsive desktop/mobile layouts
+- **Phone-first**: installable as a home-screen web app (PWA manifest), touch-friendly
+- Sign in with your **existing Pi / Samba (Linux) account** via PAM — or portal-only accounts
+- Starts **automatically on boot** (systemd unit enabled by the installer)
 - Everything else runs in the browser — the Pi stays cool
 
 ## Architecture
@@ -83,17 +86,20 @@ The default installation **cannot** modify Samba:
 
 ## Quick start (Raspberry Pi)
 
+One command — an interactive wizard walks you through it and finishes with the
+portal installed, running, and set to start on every boot:
+
 ```bash
-git clone https://github.com/oreaster-dev/pi-nas-portal.git
-cd pi-nas-portal
-sudo ./scripts/install.sh --port 8080
-# edit config, then start:
-sudo nano /etc/pi-nas-portal/config.env
-sudo systemctl enable --now pi-nas-portal
+curl -fsSL https://raw.githubusercontent.com/oreaster-dev/pi-nas-portal/main/install.sh | sudo bash
 ```
 
-Open `http://<pi-vpn-address>:8080` — the first visit creates your
-administrator account. Full guide: **[docs/INSTALL.md](docs/INSTALL.md)**.
+The wizard asks for your **storage path**, your **web port**, and how you want
+to **sign in**. Choose *"my existing Pi account"* to log in with the same
+username & password you use for the Pi and your Samba shares (PAM — nothing is
+created or modified on the system).
+
+Then open `http://<pi>:8080` on your phone and **Add to Home Screen** for an
+app-like experience. Full guide: **[docs/INSTALL.md](docs/INSTALL.md)**.
 
 ## Development
 

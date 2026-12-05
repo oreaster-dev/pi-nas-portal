@@ -25,8 +25,11 @@ class AuthService:
 
     # ------------------------------------------------------------ accounts
     def setup_required(self) -> bool:
-        if self.settings.auth_provider == "pam":
-            return False
+        """True until the first administrator exists.
+
+        In PAM mode the first bootstrapping happens via /api/auth/setup/pam,
+        so setup stays "required" until that call registers an account.
+        """
         return self.db.query_one("SELECT id FROM users LIMIT 1") is None
 
     def create_user(self, username: str, password: str, display_name: str = "",
