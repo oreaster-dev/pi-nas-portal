@@ -22,6 +22,22 @@ Python ≥ 3.10 is required. Node is only needed to *build* the frontend.
 
 ## 2. Get the code and install
 
+**Easiest — the wizard** (installs, configures, enables autostart, starts):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/oreaster-dev/pi-nas-portal/main/install.sh | sudo bash
+```
+
+> **404 error?** The repository is private, so anonymous `curl` can't fetch it.
+> Either make the repo **public** (GitHub → repo → Settings → General →
+> Danger Zone → Change visibility), or use an authenticated method:
+> ```bash
+> git clone https://github.com/oreaster-dev/pi-nas-portal.git   # uses your credentials
+> cd pi-nas-portal && sudo bash install.sh
+> ```
+
+**Manual (non-wizard) alternative** — clone, then use the plain installer:
+
 ```bash
 git clone https://github.com/oreaster-dev/pi-nas-portal.git
 cd pi-nas-portal

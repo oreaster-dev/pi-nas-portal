@@ -93,6 +93,23 @@ portal installed, running, and set to start on every boot:
 curl -fsSL https://raw.githubusercontent.com/oreaster-dev/pi-nas-portal/main/install.sh | sudo bash
 ```
 
+**If the repo is private** (the default), anonymous `curl` gets a 404. Either
+make the repo public on GitHub, or download with your GitHub login first:
+
+```bash
+# Option A — clone (uses your git/gh credentials), then run locally:
+git clone https://github.com/oreaster-dev/pi-nas-portal.git
+cd pi-nas-portal && sudo bash install.sh
+
+# Option B — authenticated download of just the installer:
+curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
+  https://raw.githubusercontent.com/oreaster-dev/pi-nas-portal/main/install.sh -o install.sh
+sudo bash install.sh
+```
+
+The installer fetches the rest of the app automatically (works for private
+repos too when `gh auth` is available).
+
 The wizard asks for your **storage path**, your **web port**, and how you want
 to **sign in**. Choose *"my existing Pi account"* to log in with the same
 username & password you use for the Pi and your Samba shares (PAM — nothing is

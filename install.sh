@@ -19,7 +19,8 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/oreaster-dev/pi-nas-portal.git"
-RAW_BASE="https://raw.githubusercontent.com/oreaster-dev/pi-nas-portal/main"
+REPO="oreaster-dev/pi-nas-portal"
+RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
 APP_USER="pinas"
 APP_DIR="/opt/pi-nas-portal"
 DATA_DIR="/var/lib/pi-nas-portal"
@@ -194,6 +195,21 @@ ask_yn "Install with these settings?" "y" || die "Aborted — nothing was instal
 # ============================================================== INSTALL
 # --- source tree ---------------------------------------------------------------
 info "Fetching the application…"
+fetch_tarball() {  # works for public repos via codeload, private via authenticated API
+  local out="$1"
+  if curl -fsSL "https://codeload.github.com/${REPO}/tar.gz/refs/heads/main" -o "$out" 2>/dev/null; then
+    return 0
+  fi
+  # Private repo path: use the GitHub CLI's token if available.
+  local token=""
+  if have gh; then token="$(gh auth token 2>/dev/null || true)"; fi
+  if [[ -n "$token" ]]; then
+    curl -fsSL -H "Authorization: Bearer ${token}" -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/${REPO}/tarball/main" -o "$out" && return 0
+  fi
+  return 1
+}
+
 if [[ -n "${PINAS_SRC:-}" && -d "${PINAS_SRC}/backend" ]]; then
   SRC_DIR="$PINAS_SRC"
 elif [[ -f "$(dirname "${BASH_SOURCE[0]:-}")/../backend/requirements.txt" ]] || \
@@ -201,11 +217,21 @@ elif [[ -f "$(dirname "${BASH_SOURCE[0]:-}")/../backend/requirements.txt" ]] || 
   SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-}")" && pwd)"
   [[ -f "$SRC_DIR/backend/requirements.txt" ]] || SRC_DIR="$(dirname "$SRC_DIR")"
 else
-  have git || { apt-get update -qq && apt-get install -y -qq git; }
   TMP_CLONE="$(mktemp -d)"
-  git clone --depth 1 "$REPO_URL" "$TMP_CLONE/pi-nas-portal" >/dev/null 2>&1 \
-    || die "Could not clone ${REPO_URL}"
-  SRC_DIR="$TMP_CLONE/pi-nas-portal"
+  local_tar="$TMP_CLONE/src.tar.gz"
+  if fetch_tarball "$local_tar"; then
+    mkdir -p "$TMP_CLONE/extract"
+    tar -xzf "$local_tar" -C "$TMP_CLONE/extract"
+    SRC_DIR="$(find "$TMP_CLONE/extract" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    [[ -f "$SRC_DIR/backend/requirements.txt" ]] || die "Downloaded archive did not contain the application."
+  elif have git && git clone --depth 1 "$REPO_URL" "$TMP_CLONE/pi-nas-portal" >/dev/null 2>&1; then
+    SRC_DIR="$TMP_CLONE/pi-nas-portal"
+  else
+    die "Could not download ${REPO}.
+  The repository may be private. Either:
+    • make it public on GitHub (Settings → General → Danger Zone → Change visibility), or
+    • authenticate first:  gh auth login   then re-run this installer."
+  fi
 fi
 ok "Source: ${SRC_DIR}"
 
