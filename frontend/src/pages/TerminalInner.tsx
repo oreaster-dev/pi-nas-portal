@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { Maximize2, Plug, PlugZap } from "lucide-react";
+import { ClipboardPaste, Copy, Maximize2, Plug, PlugZap } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../store/auth";
 import { Button, Card } from "../components/ui";
@@ -10,20 +10,26 @@ import { Button, Card } from "../components/ui";
 export default function TerminalInner() {
   const { user } = useAuth();
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const lastValue = useRef("");
   const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "closed" | "error">("idle");
   const [error, setError] = useState("");
+
+  const send = (data: string) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(new TextEncoder().encode(data));
+    }
+  };
 
   const connect = async () => {
     setStatus("connecting");
     setError("");
     try {
-      if (termRef.current) {
-        termRef.current.dispose();
-        termRef.current = null;
-      }
+      if (termRef.current) { termRef.current.dispose(); termRef.current = null; }
       const { ticket } = await api.post<{ ticket: string }>("/api/system/terminal/ticket");
       const term = new XTerm({
         cursorBlink: true,
@@ -34,25 +40,18 @@ export default function TerminalInner() {
           selectionBackground: "#1d5bf555",
         },
         scrollback: 5000,
-        // IMPORTANT: do not filter out unprintable / mobile-virtual-keyboard
-        // events (keyCode 229, "Process" key). Returning true lets xterm
-        // handle them so on-screen keyboards on phones actually type.
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(containerRef.current!);
-      // Ensure the hidden textarea accepts input on mobile (bring up keyboard on tap).
-      containerRef.current!.addEventListener("click", () => term.focus());
-      term.focus();
-      fit.fit();
       termRef.current = term;
       fitRef.current = fit;
+      term.onData((d) => send(d)); // hardware keyboards / control keys
 
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${location.host}/api/system/terminal/ws?ticket=${encodeURIComponent(ticket)}`);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
-
       ws.onopen = () => {
         setStatus("connected");
         ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
@@ -63,20 +62,74 @@ export default function TerminalInner() {
       };
       ws.onclose = () => setStatus((s) => (s === "error" ? s : "closed"));
       ws.onerror = () => { setStatus("error"); setError("Connection failed."); };
-
-      term.onData((data) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(new TextEncoder().encode(data));
-        }
-      });
       term.onResize(({ cols, rows }) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "resize", cols, rows }));
-        }
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
       });
+
+      containerRef.current!.addEventListener("click", () => inputRef.current?.focus());
+      inputRef.current?.focus();
     } catch (e) {
       setStatus("error");
       setError((e as ApiError).message);
+    }
+  };
+
+  // Hidden input bridge: diff the value to emit keystrokes (mobile keyboards, IME, paste).
+  const onInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    const prev = lastValue.current;
+    if (val.length > prev.length && val.startsWith(prev)) {
+      send(val.slice(prev.length));
+    } else if (val.length < prev.length) {
+      send("\x7f".repeat(prev.length - val.length));
+    } else {
+      send(val);
+      e.target.value = "";
+      lastValue.current = "";
+      return;
+    }
+    lastValue.current = val;
+  };
+  const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      send("\r");
+      e.currentTarget.value = "";
+      lastValue.current = "";
+      e.preventDefault();
+    } else if (e.key === "Tab") {
+      send("\t");
+      e.preventDefault();
+    } else if (e.key === "Escape") {
+      send("\x1b");
+      e.preventDefault();
+    } else if (e.ctrlKey && e.key.length === 1) {
+      const c = e.key.toLowerCase();
+      if (c >= "a" && c <= "z") {
+        send(String.fromCharCode(c.charCodeAt(0) - 96));
+        e.preventDefault();
+      }
+    }
+  };
+  const onInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData("text");
+    if (text) {
+      send(text);
+      e.currentTarget.value = "";
+      lastValue.current = "";
+      e.preventDefault();
+    }
+  };
+
+  const copySelection = () => {
+    const sel = termRef.current?.getSelection();
+    if (sel) void navigator.clipboard?.writeText(sel);
+  };
+  const pasteFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) send(text);
+    } catch {
+      inputRef.current?.focus();
     }
   };
 
@@ -94,17 +147,9 @@ export default function TerminalInner() {
 
   return (
     <div className="flex h-full flex-col gap-3 p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold">Terminal</h1>
-          <p className="text-xs text-slate-400 break-anywhere">
-            A real shell on this Pi, running as the portal's service account
-            (<code className="font-mono">pinas</code>). Use{" "}
-            <code className="font-mono">su - {user?.username}</code> for your own account.
-            Sessions are admin-only and audited.
-          </p>
-        </div>
-        <div className="ml-auto flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-xl font-semibold">Terminal</h1>
+        <div className="ml-auto flex items-center gap-1.5">
           <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium
             ${status === "connected" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400"
               : status === "connecting" ? "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400"
@@ -112,8 +157,14 @@ export default function TerminalInner() {
             {status === "connected" ? <PlugZap size={12} /> : <Plug size={12} />}
             {status}
           </span>
-          <Button size="sm" variant="outline" onClick={() => fitRef.current?.fit()}>
-            <Maximize2 size={13} /> Fit
+          <Button size="sm" variant="outline" onClick={copySelection} title="Copy selection">
+            <Copy size={13} />
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void pasteFromClipboard()} title="Paste">
+            <ClipboardPaste size={13} />
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => fitRef.current?.fit()} title="Fit">
+            <Maximize2 size={13} />
           </Button>
           <Button size="sm" variant="outline" onClick={() => void connect()}
             disabled={status === "connecting"}>
@@ -121,12 +172,30 @@ export default function TerminalInner() {
           </Button>
         </div>
       </div>
+      <p className="text-xs text-slate-400">
+        Signed in as <b>{user?.username}</b> — a real shell on this Pi with your normal
+        privileges. Tap the terminal, then type in the box below it.
+      </p>
       {error && (
         <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">
           {error}
         </div>
       )}
-      <Card className="min-h-0 flex-1 overflow-hidden p-2">
+      <Card className="relative min-h-0 flex-1 overflow-hidden p-2">
+        <input
+          ref={inputRef}
+          defaultValue=""
+          onChange={onInputChange}
+          onKeyDown={onInputKeyDown}
+          onPaste={onInputPaste}
+          autoCapitalize="off"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-label="Terminal input"
+          className="absolute bottom-2 left-2 z-10 h-8 w-2/3 rounded-md border border-slate-600 bg-slate-900/80 px-2 font-mono text-xs text-slate-200 opacity-40 focus:opacity-100 focus:outline-none"
+          placeholder="type here…"
+        />
         <div ref={containerRef} className="h-full w-full rounded-lg" />
       </Card>
     </div>
