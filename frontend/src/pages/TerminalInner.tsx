@@ -227,16 +227,22 @@ export default function TerminalInner() {
           {error}
         </div>
       )}
+      {/* Terminal: definite capped height so output scrolls internally on all screens */}
       <Card className="flex flex-col overflow-hidden p-0">
-        {/* output pane — fixed height, scrolls internally, never grows the page */}
+        {/* output pane — capped height; scrolls internally, never pushes input off screen */}
         <div ref={outRef}
-          className="h-[min(60vh,520px)] overflow-y-auto overflow-x-hidden bg-slate-950 p-3 font-mono text-[13px] leading-relaxed text-slate-100"
-          style={{ overscrollBehavior: "contain" }}
+          className="overflow-y-auto overflow-x-hidden bg-slate-950 p-3 font-mono text-[13px] leading-relaxed text-slate-100"
+          style={{
+            height: "calc(100dvh - 340px)",
+            minHeight: "220px",
+            overscrollBehavior: "contain",
+            WebkitOverflowScrolling: "touch",
+          }}
           onClick={() => inputRef.current?.focus()}>
           <pre className="whitespace-pre-wrap break-words">{lines || "Connecting…"}</pre>
         </div>
-        {/* input row */}
-        <div className="flex items-center gap-2 border-t border-slate-800 bg-slate-900 px-2 py-2">
+        {/* input row — always visible at the bottom of the card */}
+        <div className="flex shrink-0 items-center gap-2 border-t border-slate-800 bg-slate-900 px-2 py-2">
           <span className="shrink-0 font-mono text-sm text-emerald-400">❯</span>
           <input
             ref={inputRef}
@@ -246,7 +252,7 @@ export default function TerminalInner() {
             placeholder={alive ? "type a command…" : "not connected"}
             disabled={!alive}
             autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent font-mono text-sm text-slate-100 placeholder-slate-500 outline-none"
+            className="min-w-0 flex-1 bg-transparent font-mono text-base text-slate-100 placeholder-slate-500 outline-none"
           />
           <Button size="sm" onClick={runCommand} disabled={!alive} title="Run">
             <Play size={14} />
