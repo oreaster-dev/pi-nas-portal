@@ -154,9 +154,9 @@ export default function TerminalInner() {
         </div>
       </div>
       <p className="text-xs text-slate-400">
-        Hi <b>{user?.username}</b> — a shell on this Pi. For your own account type{" "}
-        <code className="font-mono">su - {user?.username}</code> (your normal password).
-        Ctrl-C interrupts; ↑/↓ for history.
+        Hi <b>{user?.username}</b> — this opens a shell as <b>your</b> Pi account (
+        <code className="font-mono">{user?.username}</code>). If it asks for a password, that's your
+        normal Pi login password (once per session). Ctrl-C interrupts; ↑/↓ for history.
       </p>
       {error && (
         <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">

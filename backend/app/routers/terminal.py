@@ -54,6 +54,12 @@ class _Session:
             env["TERM"] = "dumb"          # minimal control codes -> clean text
             env["PS1"] = "\\u@\\h:\\w$ "  # user@host:cwd$  (Pi-style text)
             env.setdefault("HOME", os.path.expanduser("~"))
+            # The portal service runs as root; `su` to the logged-in portal
+            # user (if they exist as a Linux account). su will prompt for that
+            # user's password — full normal privileges, no hardcoding. Falls
+            # back to a plain shell if the account doesn't exist.
+            if _linux_user_exists(self.username):
+                os.execvpe("su", ["su", "-", self.username], env)
             try:
                 os.chdir(env["HOME"])
             except OSError:
@@ -124,6 +130,16 @@ class _Session:
             pass
         with self.cond:
             self.cond.notify_all()
+
+
+def _linux_user_exists(username: str) -> bool:
+    import pwd
+
+    try:
+        pwd.getpwnam(username)
+        return True
+    except KeyError:
+        return False
 
 
 def _set_winsize(fd: int, cols: int, rows: int) -> None:

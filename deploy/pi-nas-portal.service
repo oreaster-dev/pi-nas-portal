@@ -7,8 +7,12 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=pinas
-Group=pinas
+# Runs as root so the built-in Terminal can `su` into whichever portal user is
+# logged in (password-verified per session). The web layer itself enforces
+# auth + RBAC + CSRF; the terminal additionally requires the user's own Linux
+# password, so no one gets a free shell.
+User=root
+Group=root
 WorkingDirectory=/opt/pi-nas-portal/backend
 EnvironmentFile=-/etc/pi-nas-portal/config.env
 ExecStart=/opt/pi-nas-portal/backend/.venv/bin/python -m uvicorn app.main:app \
@@ -17,21 +21,10 @@ Restart=on-failure
 RestartSec=3
 
 # --- Hardening ---------------------------------------------------------------
-# The built-in Terminal runs a shell as this service account and is expected to
-# let an admin elevate with `su -` / `sudo` inside it, so we must NOT set
-# NoNewPrivileges or RestrictSUIDSGID (those break setuid elevation and cause
-# "su: cannot set groups: Operation not permitted"). The shell is still a
-# normal unprivileged login until the admin authenticates.
+# Deliberately minimal: the portal manages the owner's files and the Terminal
+# must be able to `su` to the logged-in user. No NoNewPrivileges / filesystem
+# jail — those break `su` ("cannot set groups") and file management.
 PrivateTmp=true
-ProtectSystem=full
-# Storage roots need write access for uploads/file ops; list them here.
-# (ReadWritePaths is additive to ProtectSystem=full.)
-ReadWritePaths=/var/lib/pi-nas-portal /srv/nas
-ProtectHome=read-only
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target

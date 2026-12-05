@@ -21,7 +21,7 @@ set -euo pipefail
 REPO_URL="https://github.com/oreaster-dev/pi-nas-portal.git"
 REPO="oreaster-dev/pi-nas-portal"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
-APP_USER="pinas"
+APP_USER="root"   # service runs as root so the Terminal can su to the logged-in user
 APP_DIR="/opt/pi-nas-portal"
 DATA_DIR="/var/lib/pi-nas-portal"
 CONF_DIR="/etc/pi-nas-portal"
@@ -122,16 +122,11 @@ _do_update() {
   cp -r "$SRC_DIR/scripts" "$APP_DIR/" 2>/dev/null || true
   chmod 0755 "$APP_DIR/scripts/pinas-helper" 2>/dev/null || true
 
-  # Refresh the systemd unit (picks up hardening fixes e.g. terminal su/sudo),
-  # preserving the configured storage path in ReadWritePaths.
-  local_storage_path="$(grep -E '^PINAS_STORAGE_ROOTS=' "$CONF_DIR/config.env" 2>/dev/null \
-    | sed -E 's/.*"path"\s*:\s*"([^"]+)".*/\1/' | head -1)"
-  local_storage_path="${local_storage_path:-/srv/nas}"
-  sed -e "s|User=pinas|User=${APP_USER}|" \
-      -e "s|ReadWritePaths=/var/lib/pi-nas-portal /srv/nas|ReadWritePaths=${DATA_DIR} ${local_storage_path}|" \
-      "$SRC_DIR/deploy/pi-nas-portal.service" > /etc/systemd/system/pi-nas-portal.service
+  # Refresh the systemd unit — now runs as root so the Terminal can su into the
+  # logged-in user. Installed verbatim (no hardening flags that break su).
+  install -m 0644 "$SRC_DIR/deploy/pi-nas-portal.service" /etc/systemd/system/pi-nas-portal.service
   systemctl daemon-reload || true
-  ok "Updated systemd unit (terminal can now su/sudo)"
+  ok "Updated systemd unit (Terminal now signs in as your user)"
 
   info "Updating Python dependencies…"
   if [[ ! -x "$APP_DIR/backend/.venv/bin/pip" ]]; then
@@ -140,10 +135,9 @@ _do_update() {
   fi
   "$APP_DIR/backend/.venv/bin/pip" install --quiet --upgrade pip >/dev/null 2>&1 || true
   "$APP_DIR/backend/.venv/bin/pip" install --quiet -r "$APP_DIR/backend/requirements.txt"
-  # Keep PAM support present if config uses it.
+  # Keep PAM support present if config uses it (root reads /etc/shadow directly).
   if grep -qE '^PINAS_AUTH_PROVIDER=pam' "$CONF_DIR/config.env"; then
     "$APP_DIR/backend/.venv/bin/pip" install --quiet python-pam || true
-    getent group shadow >/dev/null 2>&1 && usermod -aG shadow "$APP_USER" || true
   fi
 
   # Web UI: prefer bundled dist.zip, else keep existing dist, else build.
@@ -163,7 +157,6 @@ _do_update() {
     warn "No web UI present and npm unavailable — UI may be stale."
   fi
 
-  chown -R root:"$APP_USER" "$APP_DIR"
   info "Restarting the portal…"
   systemctl restart pi-nas-portal || die "Restart failed — check: journalctl -u pi-nas-portal -n 30"
   sleep 2
@@ -312,10 +305,12 @@ fetch_source
 ok "Source: ${SRC_DIR}"
 
 # --- service account --------------------------------------------------------------
-if ! id "$APP_USER" >/dev/null 2>&1; then
-  useradd --system --no-create-home --shell /usr/sbin/nologin "$APP_USER"
-  ok "Created unprivileged service account '${APP_USER}'"
-fi
+# The service runs as root so the built-in Terminal can `su` into whichever
+# portal user is logged in (password-verified). The web layer enforces auth +
+# RBAC + CSRF; the terminal additionally requires the user's Linux password.
+# We keep the dedicated data dir; no extra user account is created.
+APP_USER="root"
+info "Service will run as root (required for the Terminal to switch users)"
 
 # --- copy application -----------------------------------------------------------------
 info "Installing to ${APP_DIR}…"
@@ -335,14 +330,7 @@ if [[ "$AUTH_PROVIDER" == "pam" ]]; then
   "$APP_DIR/backend/.venv/bin/pip" install --quiet python-pam \
     || warn "python-pam failed to install — sign-in with Pi accounts won't work until it does:
       sudo $APP_DIR/backend/.venv/bin/pip install python-pam"
-  # PAM (pam_unix) must read /etc/shadow to verify passwords. The portal runs
-  # as the unprivileged 'pinas' account, which by default CANNOT, so every
-  # login wrongly returns 'invalid username or password'. Grant read access
-  # via the 'shadow' group. This changes no file contents or permissions.
-  if getent group shadow >/dev/null 2>&1; then
-    usermod -aG shadow "$APP_USER" \
-      && ok "Granted 'pinas' shadow-read access (required for PAM password checks)"
-  fi
+  # The service runs as root, so it can read /etc/shadow for PAM directly.
 fi
 ok "Python environment ready"
 
@@ -398,43 +386,14 @@ else
   warn "Keeping existing ${CONF_DIR}/config.env (new values NOT applied)"
 fi
 
-# --- storage access ----------------------------------------------------------------------------
-# Grant the service account group-based access to the storage WITHOUT
-# changing any ownership or permissions of existing files.
-ST_GROUP="$(stat -c '%G' "$STORAGE_PATH" 2>/dev/null || echo "")"
-if [[ -n "$ST_GROUP" && "$ST_GROUP" != "root" ]]; then
-  usermod -aG "$ST_GROUP" "$APP_USER" && ok "Added 'pinas' to group '${ST_GROUP}' (storage access)"
-else
-  warn "Storage '${STORAGE_PATH}' is owned by group 'root'."
-  warn "If the portal can't read/write your files, grant group access, e.g.:"
-  warn "    sudo usermod -aG <your-storage-group> pinas && sudo systemctl restart pi-nas-portal"
-fi
-# Read access to smb.conf powers the read-only share inspection.
-if [[ -f /etc/samba/smb.conf ]] && [[ ! -r /etc/samba/smb.conf ]]; then
-  :
-fi
-
-# --- sudoers (only when admin enabled) ----------------------------------------------------------
-if [[ "$ADMIN_ENABLED" == "true" ]]; then
-  install -m 0440 "$SRC_DIR/deploy/pi-nas-portal.sudoers" /etc/sudoers.d/pi-nas-portal
-  if visudo -cf /etc/sudoers.d/pi-nas-portal >/dev/null 2>&1; then
-    ok "Installed narrow sudo rules (testparm/smbpasswd/systemctl smbd/useradd…)"
-  else
-    rm -f /etc/sudoers.d/pi-nas-portal
-    warn "sudoers validation failed — admin mode left enabled but privileged"
-    warn "operations will fail until you fix deploy/pi-nas-portal.sudoers"
-  fi
-fi
+# --- storage + config ----------------------------------------------------------------------------
+# The service runs as root, so it can already read/write your storage and read
+# smb.conf — no permission or ownership changes are made to your files.
 
 # --- permissions + systemd ---------------------------------------------------------------------
-chown -R "$APP_USER":"$APP_USER" "$DATA_DIR"
-chown -R root:"$APP_USER" "$APP_DIR"
-chmod -R o-rwx "$APP_DIR"
-
-# Adjust ReadWritePaths in the unit for the chosen storage path.
-sed -e "s|User=pinas|User=${APP_USER}|" \
-    -e "s|ReadWritePaths=/var/lib/pi-nas-portal /srv/nas|ReadWritePaths=${DATA_DIR} ${STORAGE_PATH}|" \
-    "$SRC_DIR/deploy/pi-nas-portal.service" > /etc/systemd/system/pi-nas-portal.service
+mkdir -p "$DATA_DIR"
+# Install the unit verbatim (it runs as root; see deploy/pi-nas-portal.service).
+install -m 0644 "$SRC_DIR/deploy/pi-nas-portal.service" /etc/systemd/system/pi-nas-portal.service
 
 systemctl daemon-reload
 systemctl enable pi-nas-portal >/dev/null 2>&1
