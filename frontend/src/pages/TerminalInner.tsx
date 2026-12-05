@@ -34,10 +34,16 @@ export default function TerminalInner() {
           selectionBackground: "#1d5bf555",
         },
         scrollback: 5000,
+        // IMPORTANT: do not filter out unprintable / mobile-virtual-keyboard
+        // events (keyCode 229, "Process" key). Returning true lets xterm
+        // handle them so on-screen keyboards on phones actually type.
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(containerRef.current!);
+      // Ensure the hidden textarea accepts input on mobile (bring up keyboard on tap).
+      containerRef.current!.addEventListener("click", () => term.focus());
+      term.focus();
       fit.fit();
       termRef.current = term;
       fitRef.current = fit;
