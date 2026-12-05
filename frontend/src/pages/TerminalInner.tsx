@@ -1,97 +1,134 @@
 import { useEffect, useRef, useState } from "react";
-import { Terminal as XTerm } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import "@xterm/xterm/css/xterm.css";
-import { ClipboardPaste, Copy, Maximize2, Plug, PlugZap } from "lucide-react";
+import { ClipboardPaste, Copy, Play, Plug, PlugZap, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../store/auth";
 import { Button, Card } from "../components/ui";
 
+interface PollResp { offset: number; output: string; alive: boolean; }
+
 export default function TerminalInner() {
   const { user } = useAuth();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const termRef = useRef<XTerm | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
-  const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "closed" | "error">("idle");
+  const [lines, setLines] = useState("");
+  const [session, setSession] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [alive, setAlive] = useState(false);
+  const [cmd, setCmd] = useState("");
+  const [history, setHistory] = useState<string[]>([]);
+  const [histIdx, setHistIdx] = useState(-1);
   const [error, setError] = useState("");
+  const outRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const pollAbort = useRef(false);
+  const offsetRef = useRef(0);
+  const sessionRef = useRef<string | null>(null);
 
-  const connect = async () => {
-    setStatus("connecting");
-    setError("");
+  const scrollDown = () => {
+    requestAnimationFrame(() => {
+      const el = outRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  };
+
+  // ---- polling loop (long-poll for new output) ------------------------------
+  const pollLoop = async (sid: string) => {
+    while (!pollAbort.current && sessionRef.current === sid) {
+      try {
+        const r = await api.post<PollResp>("/api/system/terminal/poll",
+          { session: sid, offset: offsetRef.current });
+        offsetRef.current = r.offset;
+        setOffset(r.offset);
+        if (r.output) { setLines((s) => s + r.output); scrollDown(); }
+        setAlive(r.alive);
+        if (!r.alive) break;
+      } catch (e) {
+        const err = e as ApiError;
+        if (err.code === "session_expired") { setAlive(false); break; }
+        await new Promise((r2) => setTimeout(r2, 1500)); // backoff on error
+      }
+    }
+  };
+
+  const start = async () => {
+    setError(""); setLines(""); setAlive(false);
+    pollAbort.current = true;               // stop any old loop
+    await new Promise((r) => setTimeout(r, 50));
+    pollAbort.current = false;
     try {
-      if (termRef.current) { termRef.current.dispose(); termRef.current = null; }
-      const { ticket } = await api.post<{ ticket: string }>("/api/system/terminal/ticket");
-      const term = new XTerm({
-        cursorBlink: true,
-        fontSize: 15,
-        fontFamily: "JetBrains Mono, Menlo, Consolas, monospace",
-        theme: {
-          background: "#0b1220", foreground: "#e2e8f0", cursor: "#599fff",
-          selectionBackground: "#1d5bf555",
-        },
-        scrollback: 5000,
-        // Keep the helper textarea from scrolling the page when focused.
-        scrollOnUserInput: true,
-      });
-      const fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(containerRef.current!);
-      termRef.current = term;
-      fitRef.current = fit;
-      term.attachCustomKeyEventHandler(() => true); // accept all keys incl. mobile
-
-      const proto = location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${proto}://${location.host}/api/system/terminal/ws?ticket=${encodeURIComponent(ticket)}`);
-      ws.binaryType = "arraybuffer";
-      wsRef.current = ws;
-      ws.onopen = () => {
-        setStatus("connected");
-        ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-      };
-      ws.onmessage = (ev) => {
-        if (ev.data instanceof ArrayBuffer) term.write(new Uint8Array(ev.data));
-        else term.write(String(ev.data));
-      };
-      ws.onclose = () => setStatus((s) => (s === "error" ? s : "closed"));
-      ws.onerror = () => { setStatus("error"); setError("Connection failed."); };
-      term.onResize(({ cols, rows }) => {
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
-      });
-      term.onData((d) => { if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(d)); });
-
-      // Tap to focus and raise the keyboard without jumping the page.
-      containerRef.current!.addEventListener("mousedown", (e) => { e.preventDefault(); term.focus(); });
-      term.focus();
+      const r = await api.post<{ session: string; offset: number; output: string }>(
+        "/api/system/terminal/start");
+      sessionRef.current = r.session;
+      setSession(r.session);
+      offsetRef.current = r.offset;
+      setLines(r.output);
+      setAlive(true);
+      scrollDown();
+      void pollLoop(r.session);
+      inputRef.current?.focus();
     } catch (e) {
-      setStatus("error");
       setError((e as ApiError).message);
     }
   };
 
-  const copySelection = () => {
-    const sel = termRef.current?.getSelection();
-    if (sel) void navigator.clipboard?.writeText(sel);
-  };
-  const pasteFromClipboard = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      const ws = wsRef.current;
-      if (text && ws && ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode(text));
-    } catch { termRef.current?.focus(); }
-  };
-
   useEffect(() => {
-    void connect();
-    const onResize = () => fitRef.current?.fit();
-    window.addEventListener("resize", onResize);
+    void start();
     return () => {
-      window.removeEventListener("resize", onResize);
-      wsRef.current?.close();
-      termRef.current?.dispose();
+      pollAbort.current = true;
+      const sid = sessionRef.current;
+      if (sid) void api.post("/api/system/terminal/close", { session: sid, offset: 0 }).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const sendInput = (data: string) => {
+    const sid = sessionRef.current;
+    if (!sid || !alive) return;
+    void api.post("/api/system/terminal/input", { session: sid, data })
+      .catch((e) => setError((e as ApiError).message));
+  };
+
+  const runCommand = () => {
+    const c = cmd;
+    if (!c.trim()) { sendInput("\n"); return; }
+    setHistory((h) => (h[h.length - 1] === c ? h : [...h, c]));
+    setHistIdx(-1);
+    setCmd("");
+    sendInput(c + "\n");
+    inputRef.current?.focus();
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") { e.preventDefault(); runCommand(); }
+    else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHistIdx((i) => {
+        const ni = i === -1 ? history.length - 1 : Math.max(0, i - 1);
+        if (history[ni] !== undefined) setCmd(history[ni]);
+        return ni;
+      });
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHistIdx((i) => {
+        if (i === -1) return -1;
+        const ni = i + 1;
+        if (ni >= history.length) { setCmd(""); return -1; }
+        setCmd(history[ni]);
+        return ni;
+      });
+    } else if (e.ctrlKey && e.key.toLowerCase() === "c") {
+      e.preventDefault(); sendInput("\x03");
+    } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
+      e.preventDefault(); setLines("");
+    }
+  };
+
+  const copyAll = () => { void navigator.clipboard?.writeText(lines); };
+  const paste = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (t) setCmd((c) => c + t);
+      inputRef.current?.focus();
+    } catch { inputRef.current?.focus(); }
+  };
 
   return (
     <div className="flex h-full flex-col gap-3 p-4">
@@ -99,39 +136,57 @@ export default function TerminalInner() {
         <h1 className="text-xl font-semibold">Terminal</h1>
         <div className="ml-auto flex items-center gap-1.5">
           <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium
-            ${status === "connected" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400"
-              : status === "connecting" ? "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400"
+            ${alive ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400"
               : "bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300"}`}>
-            {status === "connected" ? <PlugZap size={12} /> : <Plug size={12} />}
-            {status}
+            {alive ? <PlugZap size={12} /> : <Plug size={12} />}
+            {alive ? "live" : "disconnected"}
           </span>
-          <Button size="sm" variant="outline" onClick={copySelection} title="Copy selection">
+          <Button size="sm" variant="outline" onClick={copyAll} title="Copy output">
             <Copy size={13} />
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void pasteFromClipboard()} title="Paste">
+          <Button size="sm" variant="outline" onClick={() => void paste()} title="Paste into command">
             <ClipboardPaste size={13} />
           </Button>
-          <Button size="sm" variant="outline" onClick={() => fitRef.current?.fit()} title="Fit">
-            <Maximize2 size={13} />
+          <Button size="sm" variant="outline" onClick={() => setLines("")} title="Clear screen">
+            <Trash2 size={13} />
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void connect()}
-            disabled={status === "connecting"}>
-            Reconnect
-          </Button>
+          <Button size="sm" variant="outline" onClick={() => void start()}>New session</Button>
         </div>
       </div>
       <p className="text-xs text-slate-400">
-        Hi <b>{user?.username}</b> — a shell on this Pi (runs as the portal's service
-        account). For your own account, type <code className="font-mono">su - {user?.username}</code> or{" "}
-        <code className="font-mono">ssh {user?.username}@localhost</code> and your normal password.
+        Hi <b>{user?.username}</b> — a shell on this Pi. For your own account type{" "}
+        <code className="font-mono">su - {user?.username}</code> (your normal password).
+        Ctrl-C interrupts; ↑/↓ for history.
       </p>
       {error && (
         <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-600 dark:bg-rose-500/10 dark:text-rose-400">
           {error}
         </div>
       )}
-      <Card className="min-h-0 flex-1 overflow-hidden p-2">
-        <div ref={containerRef} className="h-full w-full rounded-lg" />
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+        {/* output pane */}
+        <div ref={outRef}
+          className="min-h-0 flex-1 overflow-y-auto bg-slate-950 p-3 font-mono text-[13px] leading-relaxed text-slate-100"
+          onClick={() => inputRef.current?.focus()}>
+          <pre className="whitespace-pre-wrap break-words">{lines || "Connecting…"}</pre>
+        </div>
+        {/* input row */}
+        <div className="flex items-center gap-2 border-t border-slate-800 bg-slate-900 px-2 py-2">
+          <span className="shrink-0 font-mono text-sm text-emerald-400">❯</span>
+          <input
+            ref={inputRef}
+            value={cmd}
+            onChange={(e) => setCmd(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={alive ? "type a command…" : "not connected"}
+            disabled={!alive}
+            autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false}
+            className="min-w-0 flex-1 bg-transparent font-mono text-sm text-slate-100 placeholder-slate-500 outline-none"
+          />
+          <Button size="sm" onClick={runCommand} disabled={!alive} title="Run">
+            <Play size={14} />
+          </Button>
+        </div>
       </Card>
     </div>
   );

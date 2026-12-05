@@ -1,197 +1,206 @@
-"""Web terminal: a real shell on the Pi from the portal.
+"""Web terminal: a simple, reliable shell for the Pi.
 
-Simple, robust, secure:
-  * admin-only, via a single-use 30s ticket minted by a CSRF-protected POST
-  * spawns a plain login shell (bash) as the portal's service account
-  * from there you can `ssh localhost`, `su - you`, or run any command —
-    the shell itself is a normal interactive TTY
-  * no privilege tricks (no su/sudo inside), so it works under systemd
-    hardening without "cannot set groups" errors
-  * max a few concurrent sessions; open/close audited
+Design goals: it ALWAYS works on any device/browser.
+  * admin-only; each session is created by a CSRF-protected POST (no WS, no
+    tickets, no fragile terminal emulation)
+  * one persistent interactive bash per session (PTY), driven over simple
+    HTTP: POST a line of input, GET streams new output (long-poll)
+  * the shell runs as the portal's service account; `su - you` /
+    `ssh you@localhost` work inside it with your normal password
+  * ANSI colors are stripped to plain text so it renders everywhere
+  * sessions expire after inactivity; open/close audited
 """
 from __future__ import annotations
 
-import asyncio
-import fcntl
-import json
 import os
 import pty
+import re
 import secrets
 import signal
+import fcntl
 import struct
 import termios
 import threading
 import time
+from collections import deque
 
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Request
+from pydantic import BaseModel
 
 from .. import deps
+from ..errors import not_found
 
 router = APIRouter(prefix="/api/system/terminal", tags=["terminal"])
 
-_tickets: dict[str, tuple[str, float]] = {}  # ticket -> (username, expires)
-_tickets_lock = threading.Lock()
-_active: set[int] = set()
-_active_lock = threading.Lock()
 MAX_SESSIONS = 4
+IDLE_TIMEOUT = 600          # 10 min
+BUF_MAX = 200_000           # bytes of scrollback kept per session
+ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]")
+
+
+class _Session:
+    def __init__(self, username: str) -> None:
+        self.username = username
+        self.created = time.time()
+        self.touched = time.time()
+        self.lock = threading.Lock()
+        self.buf = bytearray()
+        self.cond = threading.Condition()
+        self.alive = True
+
+        pid, fd = pty.fork()
+        if pid == 0:  # child
+            env = dict(os.environ)
+            env["TERM"] = "dumb"          # minimal control codes -> clean text
+            env["PS1"] = "\\u@\\h:\\w$ "  # user@host:cwd$  (Pi-style text)
+            env.setdefault("HOME", os.path.expanduser("~"))
+            try:
+                os.chdir(env["HOME"])
+            except OSError:
+                pass
+            try:
+                os.execvpe("bash", ["bash", "--norc", "-i"], env)
+            except Exception:
+                os.execvpe("sh", ["sh", "-i"], env)
+            os._exit(1)
+        self.pid = pid
+        self.fd = fd
+        os.set_blocking(fd, False)
+        _set_winsize(fd, 120, 32)
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self) -> None:
+        while True:
+            try:
+                data = os.read(self.fd, 65536)
+            except BlockingIOError:
+                time.sleep(0.03)  # no data yet (non-blocking fd)
+                continue
+            except OSError:
+                data = b""        # fd closed / child exited
+            if not data:
+                self.alive = False
+                with self.cond:
+                    self.cond.notify_all()
+                return
+            text = ANSI_RE.sub(b"", data)
+            with self.cond:
+                self.buf.extend(text)
+                if len(self.buf) > BUF_MAX:
+                    del self.buf[: len(self.buf) - BUF_MAX]
+                self.cond.notify_all()
+
+    def write(self, data: str) -> None:
+        with self.cond:
+            self.touched = time.time()
+        try:
+            os.write(self.fd, data.encode())
+        except OSError:
+            self.alive = False
+
+    def read_since(self, offset: int, wait: float = 15.0) -> tuple[int, str, bool]:
+        """Return (new_offset, new_text, alive). Long-polls for output."""
+        deadline = time.time() + wait
+        with self.cond:
+            while len(self.buf) <= offset and self.alive and time.time() < deadline:
+                self.cond.wait(timeout=deadline - time.time())
+            n = len(self.buf)
+            chunk = bytes(self.buf[offset:n])
+            return n, chunk.decode(errors="replace"), self.alive
+
+    def close(self) -> None:
+        self.alive = False
+        try:
+            os.kill(self.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            os.waitpid(self.pid, os.WNOHANG)
+        except OSError:
+            pass
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+        with self.cond:
+            self.cond.notify_all()
 
 
 def _set_winsize(fd: int, cols: int, rows: int) -> None:
-    cols = max(20, min(cols, 500))
-    rows = max(5, min(rows, 200))
     try:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     except OSError:
         pass
 
 
-@router.post("/ticket")
-def create_ticket(request: Request):
+_sessions: dict[str, _Session] = {}
+_sessions_lock = threading.Lock()
+
+
+def _cleanup() -> None:
+    with _sessions_lock:
+        now = time.time()
+        for sid in [s for s, sess in _sessions.items()
+                    if not sess.alive or now - sess.touched > IDLE_TIMEOUT]:
+            _sessions.pop(sid).close()
+
+
+@router.post("/start")
+def start(request: Request):
     user = deps.require_admin(request)
-    ticket = secrets.token_urlsafe(24)
-    with _tickets_lock:
-        for k, (_, exp) in list(_tickets.items()):
-            if exp < time.time():
-                _tickets.pop(k, None)
-        _tickets[ticket] = (user["username"], time.time() + 30)
-    return {"ticket": ticket}
+    _cleanup()
+    with _sessions_lock:
+        if len(_sessions) >= MAX_SESSIONS:
+            # evict the oldest idle session
+            oldest = min(_sessions.items(), key=lambda kv: kv[1].touched)
+            _sessions.pop(oldest[0]).close()
+        sid = secrets.token_urlsafe(16)
+        _sessions[sid] = _Session(user["username"])
+    deps.get_audit().log(user["username"], "terminal.open", sid, deps.client_ip(request))
+    # Prime the prompt.
+    time.sleep(0.3)
+    sess = _sessions[sid]
+    off, text, _ = sess.read_since(0, wait=1.0)
+    return {"session": sid, "offset": off, "output": text}
 
 
-async def _safe_close(ws: WebSocket, code: int = 1000) -> None:
-    try:
-        await ws.close(code=code)
-    except Exception:
-        pass
+class _Input(BaseModel):
+    session: str
+    data: str
 
 
-@router.websocket("/ws")
-async def terminal_ws(ws: WebSocket, ticket: str = ""):
-    await ws.accept()
+@router.post("/input")
+def send_input(body: _Input, request: Request):
+    deps.require_admin(request)
+    sess = _sessions.get(body.session)
+    if not sess or not sess.alive:
+        raise not_found("Session expired", "session_expired")
+    # Allow control characters (Ctrl-C = \x03 etc.) and newlines; strip nothing.
+    sess.write(body.data)
+    return {"ok": True}
 
-    with _tickets_lock:
-        entry = _tickets.pop(ticket, None)
-    if not entry or entry[1] < time.time():
-        await ws.send_text("\r\n\x1b[31mInvalid or expired terminal ticket.\x1b[0m\r\n")
-        await _safe_close(ws, 4403)
-        return
-    username = entry[0]
 
-    with _active_lock:
-        if len(_active) >= MAX_SESSIONS:
-            await ws.send_text("\r\n\x1b[31mToo many terminal sessions.\x1b[0m\r\n")
-            await _safe_close(ws, 4429)
-            return
+class _Poll(BaseModel):
+    session: str
+    offset: int = 0
 
-    pid, fd = pty.fork()
-    if pid == 0:  # child -> plain login shell, no su
-        env = dict(os.environ)
-        env["TERM"] = "xterm-256color"
-        # Raspberry Pi OS-style prompt: green user@host, blue cwd.
-        env["PS1"] = r"\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ "
-        env.setdefault("HOME", os.path.expanduser("~"))
-        try:
-            os.chdir(env["HOME"])
-        except OSError:
-            pass
-        try:
-            os.execvpe("bash", ["bash", "-l"], env)
-        except Exception:
-            os.execvpe("sh", ["sh"], env)
-        os._exit(1)
 
-    with _active_lock:
-        _active.add(pid)
-    deps.get_audit().log(username, "terminal.open", f"pid={pid}")
-    _set_winsize(fd, 80, 24)
-    os.set_blocking(fd, False)
+@router.post("/poll")
+def poll(body: _Poll, request: Request):
+    deps.require_admin(request)
+    sess = _sessions.get(body.session)
+    if not sess:
+        raise not_found("Session expired", "session_expired")
+    off, text, alive = sess.read_since(body.offset, wait=15.0)
+    return {"offset": off, "output": text, "alive": alive}
 
-    loop = asyncio.get_running_loop()
-    out_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=256)
-    child_dead = {"v": False}
 
-    def on_readable() -> None:
-        try:
-            data = os.read(fd, 65536)
-        except OSError:
-            data = b""
-        if not data:
-            child_dead["v"] = True
-            try:
-                out_queue.put_nowait(None)
-            except asyncio.QueueFull:
-                pass
-            return
-        try:
-            out_queue.put_nowait(data)
-        except asyncio.QueueFull:
-            pass
-
-    loop.add_reader(fd, on_readable)
-
-    async def pump_output() -> None:
-        while True:
-            try:
-                item = await out_queue.get()
-            except asyncio.CancelledError:
-                break
-            if item is None:
-                break
-            try:
-                await ws.send_bytes(item)
-            except Exception:
-                break
-
-    sender = asyncio.create_task(pump_output())
-    try:
-        while True:
-            msg = await ws.receive()
-            if msg.get("type") == "websocket.disconnect":
-                break
-            data = msg.get("bytes")
-            if data:
-                try:
-                    os.write(fd, data)
-                except OSError:
-                    break
-                continue
-            text = msg.get("text")
-            if text:
-                if text.startswith("{"):
-                    try:
-                        ctl = json.loads(text)
-                    except ValueError:
-                        continue
-                    if ctl.get("type") == "resize":
-                        _set_winsize(fd, int(ctl.get("cols", 80)), int(ctl.get("rows", 24)))
-                else:
-                    try:
-                        os.write(fd, text.encode())
-                    except OSError:
-                        break
-            if child_dead["v"]:
-                break
-    except Exception:
-        pass
-    finally:
-        loop.remove_reader(fd)
-        sender.cancel()
-        try:
-            await sender
-        except Exception:
-            pass
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-        try:
-            os.waitpid(pid, os.WNOHANG)
-        except OSError:
-            pass
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        with _active_lock:
-            _active.discard(pid)
-        deps.get_audit().log(username, "terminal.close", f"pid={pid}")
-        await _safe_close(ws)
+@router.post("/close")
+def close(body: _Poll, request: Request):
+    user = deps.require_admin(request)
+    sess = _sessions.pop(body.session, None)
+    if sess:
+        sess.close()
+        deps.get_audit().log(user["username"], "terminal.close", body.session,
+                             deps.client_ip(request))
+    return {"ok": True}
