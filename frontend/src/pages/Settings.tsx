@@ -9,7 +9,7 @@ import { useAuth } from "../store/auth";
 import { useTheme, Theme } from "../store/theme";
 import { useToast } from "../store/toast";
 import { AdminOnly } from "../components/AdminGate";
-import { Badge, Button, Card, Field, Input, Select, Skeleton, Switch } from "../components/ui";
+import { Badge, Button, Card, Field, Input, Select, Skeleton, Switch, Textarea } from "../components/ui";
 
 interface SysInfo {
   app: string; version: string; auth_provider: string; samba_admin_enabled: boolean;
@@ -78,12 +78,22 @@ function ConfigEditor() {
     if (r.kind === "json") {
       return (
         <div className="w-full">
-          <Input value={val} onChange={(e) => set(e.target.value)}
-            className="w-full font-mono text-xs" placeholder='[]' />
-          <p className="mt-1 text-[10px] text-slate-400">
-            Storage roots as JSON. Use <code className="font-mono">[]</code> for none
-            (rely on your Samba shares only). Format:{" "}
-            <code className="font-mono">[{"{"}"name":"media","path":"/srv/media"{"}"}]</code>
+          <Textarea
+            value={val}
+            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => set(e.target.value)}
+            rows={3}
+            spellCheck={false}
+            placeholder='[{"name":"media","path":"/srv/media"}]'
+            className="w-full font-mono text-xs leading-relaxed"
+          />
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+            Extra locations to browse besides your Samba shares. Each needs a{" "}
+            <b>name</b> and an absolute <b>path</b> — e.g.{" "}
+            <code className="rounded bg-slate-100 px-1 font-mono text-[11px] dark:bg-slate-800">
+              [{"{"}"name":"media","path":"/srv/media"{"}"}]
+            </code>
+            . Leave it <code className="font-mono">[]</code> to use only your Samba
+            shares (recommended).
           </p>
         </div>
       );
@@ -108,15 +118,20 @@ function ConfigEditor() {
         Admin-only. Changes write to the server config file and take effect on restart.
       </p>
       <div className="space-y-3">
-        {rows.map((r) => (
-          <div key={r.key} className="flex items-center justify-between gap-3 border-b border-slate-50 pb-2.5 last:border-0 dark:border-slate-800/50">
-            <div className="min-w-0">
-              <div className="text-sm font-medium">{r.label}</div>
-              <div className="font-mono text-[10px] text-slate-400">{r.key}</div>
+        {rows.map((r) => {
+          const wide = r.kind === "json";
+          return (
+            <div key={r.key}
+              className={`gap-3 border-b border-slate-50 pb-2.5 last:border-0 dark:border-slate-800/50
+                ${wide ? "flex flex-col" : "flex items-center justify-between"}`}>
+              <div className="min-w-0">
+                <div className="text-sm font-medium">{r.label}</div>
+                <div className="break-all font-mono text-[10px] text-slate-400">{r.key}</div>
+              </div>
+              <div className={wide ? "w-full" : "shrink-0"}>{renderField(r)}</div>
             </div>
-            <div className="shrink-0">{renderField(r)}</div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </Card>
   );
