@@ -69,8 +69,10 @@ class AccessService:
         return {}
 
     def allowed_root(self, username: str, is_admin: bool, root_name: str, root_path: str) -> bool:
-        if is_admin:
-            return True
+        """Personal-section access: follows real Samba share rights for
+        EVERYONE, including admins (admins use the admin/storage sections for
+        full NAS management; their personal files view reflects their own
+        share permissions just like any other user)."""
         share_map = self._share_map()
         share = self._root_access(root_name, root_path, share_map)
         if not share:
@@ -88,11 +90,10 @@ class AccessService:
         return False
 
     def filter_roots(self, username: str, is_admin: bool, roots: list[dict]) -> list[dict]:
-        out = []
-        for r in roots:
-            if self.allowed_root(username, is_admin, r["name"], r.get("path", "")):
-                out.append(r)
-        return out
+        # is_admin is intentionally unused for personal-section filtering:
+        # everyone (admins included) sees only the shares their own account is
+        # granted by Samba. Admin management surfaces remain unrestricted.
+        return [r for r in roots if self.allowed_root(username, is_admin, r["name"], r.get("path", ""))]
 
     def check(self, username: str, is_admin: bool, root_name: str, root_path: str) -> None:
         from ..errors import forbidden

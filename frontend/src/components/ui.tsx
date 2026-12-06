@@ -231,9 +231,9 @@ export function Dropdown({ trigger, items, align = "right" }: {
     <div className="relative" ref={ref}>
       <div onClick={() => setOpen((o) => !o)}>{trigger}</div>
       {open && (
-        <div className={`absolute z-40 mt-1 card p-1 shadow-pop animate-fade-in
-          ${align === "right" ? "right-0" : "left-0"}
-          w-56 max-w-[calc(100vw-1rem)]`}>
+        <div style={{ width: 224, maxWidth: "calc(100vw - 16px)" }}
+          className={`absolute z-40 mt-1 card p-1 shadow-pop animate-fade-in
+          ${align === "right" ? "right-0" : "left-0"}`}>
           {items.map((it, i) =>
             it.divider ? (
               <div key={i} className="my-1 border-t border-slate-100 dark:border-slate-800" />

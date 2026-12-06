@@ -113,8 +113,26 @@ class AuthService:
 
     # ------------------------------------------------------------ login
     def login(self, username: str, password: str, ip: str, user_agent: str) -> dict[str, Any]:
+        """Robust sign-in: try the account's own stored method first, then the
+        configured provider. This means:
+          * a portal-created account (auth_source='app') always works, even in
+            PAM mode — so admins never lock themselves out;
+          * a Linux account (PAM) works when PAM is enabled;
+          * a brand-new Linux user can log in via PAM without any portal setup.
+        """
         username = username.strip()
-        if self.settings.auth_provider == "pam":
+        row = self.db.query_one("SELECT * FROM users WHERE username=?", (username,))
+        pam_ok = self._pam_available()
+        if row is not None and row["auth_source"] == "app" and row["password_hash"]:
+            # Portal account: always honor its own password (recovery path).
+            user = self._login_app(username, password)
+        elif self.settings.auth_provider == "pam" and pam_ok:
+            # PAM mode: any valid Linux account can sign in.
+            user = self._login_pam(username, password)
+        elif row is not None and row["auth_source"] == "app":
+            user = self._login_app(username, password)
+        elif pam_ok:
+            # App mode but account is a Linux one (auth_source pam): allow PAM.
             user = self._login_pam(username, password)
         else:
             user = self._login_app(username, password)
@@ -137,14 +155,20 @@ class AuthService:
             raise forbidden("This account is disabled")
         return dict(row)
 
+    def _pam_available(self) -> bool:
+        try:
+            import pam  # type: ignore  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
     def _login_pam(self, username: str, password: str) -> dict:
         if not valid_username(username):
             raise unauthorized("Invalid username or password")
-        try:
-            import pam  # type: ignore
-        except ImportError:
+        if not self._pam_available():
             raise ApiError(503, "PAM authentication is configured but python-pam is not "
                                 "installed on the server", "pam_unavailable")
+        import pam  # type: ignore
         p = pam.pam()
         if not p.authenticate(username, password):
             # If the service account can't read /etc/shadow, pam_unix fails even

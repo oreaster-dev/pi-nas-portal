@@ -64,24 +64,32 @@ def _setup(client, u, p, admin=False):
     assert r.status_code == 200, r.text
 
 
-def test_admin_sees_all_user_sees_only_allowed(env):
+def test_personal_section_follows_samba_rights_for_everyone(env):
+    """Personal section (roots/files/photos) reflects real share rights for ALL
+    users, including admins. Admin management endpoints stay unrestricted."""
     # admin
     r = env.client.post("/api/auth/setup",
                         json={"username": "admin", "password": "AdminPass1!"})
     assert r.status_code == 200
     acsrf = r.json()["csrf_token"]
-    # create regular user 'hername' is not a portal user; make 'me' a normal user
     r = env.client.post("/api/admin/users",
                         json={"username": "me", "password": "MePass123!"},
                         headers={"X-CSRF-Token": acsrf})
     assert r.status_code == 200, r.text
 
-    # admin sees both roots
+    # Even the admin only sees 'shared' in the personal roots list, because
+    # 'hers' has valid users = hername (not admin). Admin areas stay open.
     r = env.client.get("/api/files/roots")
     names = {x["name"] for x in r.json()["roots"]}
-    assert {"shared", "hers"} <= names
+    assert "shared" in names and "hers" not in names  # personal section filtered
+    r = env.client.get("/api/files/list?root=hers")
+    assert r.status_code == 403  # admin blocked in personal section too
+    # ...but admin management is unaffected:
+    r = env.client.get("/api/samba/shares")
+    assert r.status_code == 200
+    assert any(s["name"] == "hers" for s in r.json()["shares"])  # admin sees the share def
 
-    # normal user 'me' (not in 'hers' valid users, not in group) sees only 'shared'
+    # normal user 'me' also sees only 'shared'
     r = env.client.post("/api/auth/login",
                         json={"username": "me", "password": "MePass123!"})
     assert r.status_code == 200
@@ -89,12 +97,7 @@ def test_admin_sees_all_user_sees_only_allowed(env):
     names = {x["name"] for x in r.json()["roots"]}
     assert "shared" in names
     assert "hers" not in names
-
-    # and is blocked from browsing it directly
-    r = env.client.get("/api/files/list?root=hers")
-    assert r.status_code == 403
     r = env.client.get("/api/files/download?root=hers&path=secret.txt")
     assert r.status_code == 403
-    # but can browse the shared one
     r = env.client.get("/api/files/list?root=shared")
     assert r.status_code == 200
