@@ -8,11 +8,18 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 from ..config import Settings
 from .proc import have
+
+# Only a couple of thumbnails generate at a time; the rest are served from
+# cache or skipped. This keeps the Pi responsive when a page shows many files.
+_GEN_SEM = threading.Semaphore(2)
+_GEN_LOCK = threading.Lock()
+_IN_FLIGHT: set[str] = set()
 
 
 class ThumbnailService:
@@ -38,11 +45,26 @@ class ThumbnailService:
         target = self.cache_dir / f"{key}.jpg"
         if target.is_file():
             return target
-        ok = False
-        if kind == "image":
-            ok = self._from_image(abs_path, target, size)
-        elif kind == "video" and have("ffmpeg"):
-            ok = self._from_video(abs_path, target, size)
+        # Bound concurrent generation; if saturated, return None quickly so the
+        # browser shows a placeholder instead of queueing hundreds of CPU jobs.
+        with _GEN_LOCK:
+            if key in _IN_FLIGHT:
+                return None
+            _IN_FLIGHT.add(key)
+        if not _GEN_SEM.acquire(timeout=0.2):
+            with _GEN_LOCK:
+                _IN_FLIGHT.discard(key)
+            return None
+        try:
+            ok = False
+            if kind == "image":
+                ok = self._from_image(abs_path, target, size)
+            elif kind == "video" and have("ffmpeg"):
+                ok = self._from_video(abs_path, target, size)
+        finally:
+            _GEN_SEM.release()
+            with _GEN_LOCK:
+                _IN_FLIGHT.discard(key)
         if ok:
             self._evict_if_needed()
             return target
