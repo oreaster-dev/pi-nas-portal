@@ -38,7 +38,9 @@ class Settings(BaseSettings):
 
     # --- Storage ---------------------------------------------------------------
     # JSON string in env: PINAS_STORAGE_ROOTS='[{"name":"nas","path":"/srv/nas"}]'
-    storage_roots: list[StorageRoot] = [StorageRoot(name="nas", path=Path("/srv/nas"))]
+    # Empty by default — real roots come from your config or existing Samba
+    # shares. No phantom "/srv/nas" placeholder is invented.
+    storage_roots: list[StorageRoot] = []
     # Expose paths of existing Samba shares as additional read/browse roots.
     # This *reads* smb.conf only; it never modifies it.
     include_samba_shares: bool = True

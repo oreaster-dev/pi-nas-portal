@@ -503,7 +503,11 @@ class SambaService:
 
 
 def list_share_paths(settings: Settings) -> dict[str, str]:
-    """Module-level helper used to expose shares as storage roots."""
+    """Module-level helper used to expose shares as storage roots.
+
+    Skips shares with no resolvable path (e.g. the special 'homes' / 'printers'
+    shares, whose path is per-user and can't be browsed as a single root).
+    """
     try:
         text = settings.samba_conf_path.read_text(errors="replace")
     except OSError:
@@ -511,10 +515,15 @@ def list_share_paths(settings: Settings) -> dict[str, str]:
     p = parse_smb_conf(text)
     out = {}
     for name in p["order"]:
-        if name.lower() in ("global",):
+        low = name.lower()
+        if low in ("global", "printers", "print$"):
             continue
         path = p["sections"][name].get("path", "")
-        if path and os.path.isdir(path):
+        # Skip share paths that are per-user templates (contain % macros like
+        # %H/%u) — they don't resolve to a single browsable directory. Real
+        # resolved paths (including a 'homes' share with an explicit path) are
+        # kept as-is.
+        if path and "%" not in path and os.path.isdir(path):
             out[name] = path
     return out
 
