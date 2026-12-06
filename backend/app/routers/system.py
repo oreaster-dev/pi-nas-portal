@@ -7,10 +7,11 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel
 
 from .. import deps
 from ..errors import ApiError, bad_request, conflict
-from ..services import monitoring_service
+from ..services import monitoring_service, settings_service
 from ..services.proc import have, run_cmd  # noqa: F401
 
 router = APIRouter(prefix="/api/system", tags=["system"])
@@ -178,6 +179,40 @@ rm -f /tmp/pi-nas-portal-updating
             except OSError:
                 pass
         return {"running": running, "log": log}
+
+
+@router.get("/settings")
+def get_settings_view(request: Request):
+    deps.require_admin(request)
+    return {"settings": settings_service.get_editable(deps.get_settings())}
+
+
+class SettingsUpdate(BaseModel):
+    changes: dict[str, str]
+    restart: bool = False
+
+
+@router.post("/settings")
+def update_settings(body: SettingsUpdate, request: Request):
+    user = deps.require_admin(request)
+    result = settings_service.write_conf(body.changes)
+    deps.get_audit().log(user["username"], "settings.update",
+                         ",".join(body.changes.keys()), deps.client_ip(request))
+    if body.restart:
+        _restart_service(user, request)
+        result["restarted"] = True
+    return result
+
+
+def _restart_service(user: dict, request: Request) -> None:
+    """Restart the portal via a detached helper so the response returns first."""
+    script = deps.get_settings().data_dir / "restart.sh"
+    script.write_text("#!/usr/bin/env bash\nsleep 1\nsystemctl restart pi-nas-portal\n")
+    script.chmod(0o755)
+    subprocess.Popen(["bash", str(script)], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                     start_new_session=True)
+    deps.get_audit().log(user["username"], "system.restart", "", deps.client_ip(request))
 
 
 @router.post("/self-update")

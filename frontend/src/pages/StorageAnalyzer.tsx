@@ -209,7 +209,19 @@ export default function StorageAnalyzer() {
             className="text-xs text-accent-500 hover:underline">Details</Link>}>
           <LargestPreview root={root} />
         </Card>
-        <Card title="Scan history">
+        <Card title="Scan history"
+          actions={user?.is_admin && history.length > 0 ? (
+            <Button size="xs" variant="ghost" className="text-rose-500"
+              onClick={async () => {
+                try {
+                  await api.post("/api/storage/clear-scans");
+                  toast.push("success", "Scan history cleared");
+                  void loadHistory();
+                } catch (e) { toast.push("error", (e as ApiError).message); }
+              }}>
+              <Trash2 size={12} /> Clear
+            </Button>
+          ) : undefined}>
           {history.length === 0 ? (
             <p className="text-sm text-slate-400">No scans yet.</p>
           ) : (

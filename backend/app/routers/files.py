@@ -77,18 +77,27 @@ def _remember_recent(username: str, root: str, rel: str, name: str, is_dir: bool
         (username, username, username))
 
 
+def _guard_root(request: Request, root: str) -> dict:
+    """Authenticate and enforce per-user share access. Returns the user."""
+    user = deps.current_user(request)
+    deps.check_root_access(user, root)
+    return user
+
+
 # ------------------------------------------------------------------ roots & listing
 @router.get("/roots")
 def list_roots(request: Request):
-    deps.current_user(request)
-    return {"roots": deps.get_files().list_roots()}
+    user = deps.current_user(request)
+    roots = deps.get_files().list_roots()
+    visible = deps.get_access().filter_roots(user["username"], user["is_admin"], roots)
+    return {"roots": visible}
 
 
 @router.get("/list", response_model=DirListing)
 def list_dir(request: Request, root: str, path: str = "",
              offset: int = Query(0, ge=0), limit: int = Query(200, ge=1, le=1000),
              sort: str = "name", order: str = "asc", show_hidden: bool = False):
-    deps.current_user(request)
+    _guard_root(request, root)
     storage = deps.get_storage()
     return deps.get_files().list_dir(
         root, path, offset, limit, sort, order, show_hidden,
@@ -97,14 +106,14 @@ def list_dir(request: Request, root: str, path: str = "",
 
 @router.get("/stat", response_model=FileEntry)
 def stat_entry(request: Request, root: str, path: str):
-    deps.current_user(request)
+    _guard_root(request, root)
     return deps.get_files().stat_entry(root, path)
 
 
 @router.get("/search", response_model=SearchResult)
 def search(request: Request, root: str, q: str = "", path: str = "",
            show_hidden: bool = False, kinds: str = ""):
-    deps.current_user(request)
+    _guard_root(request, root)
     kind_set = {k.strip() for k in kinds.split(",") if k.strip()} or None
     return deps.get_files().search(root, path, q, show_hidden, kind_set)
 
@@ -113,6 +122,7 @@ def search(request: Request, root: str, q: str = "", path: str = "",
 @router.post("/mkdir", response_model=FileEntry)
 def mkdir(body: MkdirRequest, request: Request):
     user = deps.current_user(request)
+    deps.check_root_access(user, body.root)
     entry = deps.get_files().mkdir(body.root, body.path, body.name)
     deps.get_audit().log(user["username"], "fs.mkdir", f"{body.root}:{entry['path']}",
                          deps.client_ip(request))
@@ -122,6 +132,7 @@ def mkdir(body: MkdirRequest, request: Request):
 @router.post("/rename", response_model=FileEntry)
 def rename(body: RenameRequest, request: Request):
     user = deps.current_user(request)
+    deps.check_root_access(user, body.root)
     entry = deps.get_files().rename(body.root, body.path, body.new_name)
     deps.get_audit().log(user["username"], "fs.rename",
                          f"{body.root}:{body.path} -> {body.new_name}",
@@ -132,6 +143,7 @@ def rename(body: RenameRequest, request: Request):
 @router.post("/move")
 def move(body: MoveCopyRequest, request: Request):
     user = deps.current_user(request)
+    deps.check_root_access(user, body.root)
     out = deps.get_files().move(body.root, body.paths, body.destination, body.overwrite)
     deps.get_audit().log(user["username"], "fs.move",
                          f"{body.root}: {len(body.paths)} item(s) -> {body.destination}",
@@ -142,6 +154,7 @@ def move(body: MoveCopyRequest, request: Request):
 @router.post("/copy")
 def copy(body: MoveCopyRequest, request: Request):
     user = deps.current_user(request)
+    deps.check_root_access(user, body.root)
     out = deps.get_files().copy(body.root, body.paths, body.destination, body.overwrite)
     deps.get_audit().log(user["username"], "fs.copy",
                          f"{body.root}: {len(body.paths)} item(s) -> {body.destination}",
@@ -152,6 +165,7 @@ def copy(body: MoveCopyRequest, request: Request):
 @router.post("/delete")
 def delete(body: PathsRequest, request: Request):
     user = deps.current_user(request)
+    deps.check_root_access(user, body.root)
     count = deps.get_files().delete(body.root, body.paths)
     deps.get_audit().log(user["username"], "fs.delete",
                          f"{body.root}: {', '.join(body.paths)[:500]}",
@@ -163,6 +177,7 @@ def delete(body: PathsRequest, request: Request):
 @router.get("/download")
 def download(request: Request, root: str, path: str):
     user = deps.current_user(request)
+    deps.check_root_access(user, root)
     res = deps.get_files().resolve(root, path)
     if res.abs.is_dir():
         reader, fname = deps.get_files().zip_stream(root, res.rel)
@@ -181,6 +196,7 @@ def download(request: Request, root: str, path: str):
 @router.get("/zip")
 def zip_folder(request: Request, root: str, path: str):
     user = deps.current_user(request)
+    deps.check_root_access(user, root)
     reader, fname = deps.get_files().zip_stream(root, path)
     deps.get_audit().log(user["username"], "fs.download_zip", f"{root}:{path}",
                          deps.client_ip(request))
@@ -192,6 +208,7 @@ def zip_folder(request: Request, root: str, path: str):
 def raw(request: Request, root: str, path: str):
     """Inline streaming for browser preview (img/video/audio/pdf/text)."""
     user = deps.current_user(request)
+    deps.check_root_access(user, root)
     res = deps.get_files().resolve(root, path)
     if res.abs.is_dir():
         raise bad_request("Cannot preview a folder")
@@ -229,6 +246,7 @@ def thumbnail(request: Request, root: str, path: str, size: int = Query(384, ge=
 @router.post("/upload/start", response_model=UploadStartResponse)
 def upload_start(body: UploadStartRequest, request: Request):
     user = deps.current_user(request)
+    deps.check_root_access(user, body.root)
     files = deps.get_files()
     target = files.prepare_upload(body.root, body.path, body.name, body.size, body.overwrite)
     upload_id = uuid.uuid4().hex
@@ -325,6 +343,7 @@ async def upload_simple(request: Request, root: str, path: str, file: UploadFile
                         overwrite: bool = False):
     """One-shot multipart upload for small files."""
     user = deps.current_user(request)
+    deps.check_root_access(user, root)
     files = deps.get_files()
     size = file.size or 0
     target = files.prepare_upload(root, path, file.filename or "upload.bin", size, overwrite)
@@ -372,3 +391,11 @@ def recent(request: Request):
         "SELECT root,path,name,is_dir,accessed_at FROM recent_files WHERE username=?"
         " ORDER BY accessed_at DESC LIMIT 50", (user["username"],))
     return {"entries": [dict(r) for r in rows]}
+
+
+@router.post("/recent/clear")
+def clear_recent(request: Request):
+    user = deps.current_user(request)
+    deps.get_db().execute("DELETE FROM recent_files WHERE username=?",
+                          (user["username"],))
+    return {"message": "Recent history cleared"}

@@ -9,7 +9,7 @@ import { useAuth } from "../store/auth";
 import { useTheme, Theme } from "../store/theme";
 import { useToast } from "../store/toast";
 import { AdminOnly } from "../components/AdminGate";
-import { Badge, Button, Card, Field, Input, Skeleton } from "../components/ui";
+import { Badge, Button, Card, Field, Input, Select, Skeleton, Switch } from "../components/ui";
 
 interface SysInfo {
   app: string; version: string; auth_provider: string; samba_admin_enabled: boolean;
@@ -24,6 +24,95 @@ function useSysInfo() {
     api.get<SysInfo>("/api/system/info").then(setInfo).catch(() => {});
   }, []);
   return info;
+}
+
+// ------------------------------------------------------------------ config editor
+interface SettingRow {
+  key: string; label: string; kind: string; value: string; in_file: boolean;
+}
+
+function ConfigEditor() {
+  const toast = useToast();
+  const [rows, setRows] = useState<SettingRow[] | null>(null);
+  const [edited, setEdited] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    api.get<{ settings: SettingRow[] }>("/api/system/settings")
+      .then((r) => { setRows(r.settings); setEdited({}); })
+      .catch((e) => toast.push("error", (e as ApiError).message));
+  useEffect(() => { void load(); }, []);
+
+  const dirty = Object.keys(edited).length > 0;
+
+  const save = async (restart: boolean) => {
+    setBusy(true);
+    try {
+      await api.post("/api/system/settings", { changes: edited, restart });
+      toast.push("success", restart
+        ? "Saved — restarting the portal to apply…"
+        : "Saved. Restart the portal to apply (or use the button).");
+      setEdited({});
+      if (restart) setTimeout(() => location.reload(), 4000);
+    } catch (e) { toast.push("error", (e as ApiError).message); }
+    setBusy(false);
+  };
+
+  const renderField = (r: SettingRow) => {
+    const val = edited[r.key] ?? r.value;
+    const set = (v: string) => setEdited((e) => ({ ...e, [r.key]: v }));
+    if (r.kind === "bool") {
+      return (
+        <Switch checked={val === "true"}
+          onChange={(v) => set(v ? "true" : "false")} />
+      );
+    }
+    if (r.kind.startsWith("choice:")) {
+      const opts = r.kind.split(":")[1].split(",");
+      return (
+        <Select value={val} onChange={(e) => set(e.target.value)} className="w-44">
+          {opts.map((o) => <option key={o} value={o}>{o}</option>)}
+        </Select>
+      );
+    }
+    if (r.kind === "json") {
+      return (
+        <Input value={val} onChange={(e) => set(e.target.value)}
+          className="w-full font-mono text-xs" />
+      );
+    }
+    return (
+      <Input value={val} onChange={(e) => set(e.target.value)} className="w-40"
+        inputMode={r.kind === "int" ? "numeric" : undefined} />
+    );
+  };
+
+  if (!rows) return <Skeleton className="h-40" />;
+  return (
+    <Card title="Edit configuration"
+      actions={dirty ? (
+        <div className="flex gap-2">
+          <Button size="xs" variant="secondary" onClick={() => setEdited({})}>Reset</Button>
+          <Button size="xs" variant="outline" loading={busy} onClick={() => void save(false)}>Save</Button>
+          <Button size="xs" loading={busy} onClick={() => void save(true)}>Save & restart</Button>
+        </div>
+      ) : undefined}>
+      <p className="mb-3 text-xs text-slate-400">
+        Admin-only. Changes write to the server config file and take effect on restart.
+      </p>
+      <div className="space-y-3">
+        {rows.map((r) => (
+          <div key={r.key} className="flex items-center justify-between gap-3 border-b border-slate-50 pb-2.5 last:border-0 dark:border-slate-800/50">
+            <div className="min-w-0">
+              <div className="text-sm font-medium">{r.label}</div>
+              <div className="font-mono text-[10px] text-slate-400">{r.key}</div>
+            </div>
+            <div className="shrink-0">{renderField(r)}</div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
 }
 
 // ------------------------------------------------------------------ appearance
@@ -97,10 +186,10 @@ export function SettingsApplication() {
           ))}
         </dl>
         <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
-          These values come from the server configuration file / environment (PINAS_* variables).
-          Edit them on the server and restart the portal service to change them — see docs/INSTALL.md.
+          These values come from the server configuration (PINAS_* variables in config.env).
         </p>
       </Card>
+      {user?.is_admin && <ConfigEditor />}
       {user?.is_admin && thumbs && (
         <Card title="Thumbnail cache"
           actions={

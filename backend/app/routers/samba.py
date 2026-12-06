@@ -32,6 +32,32 @@ def share_detail(name: str, request: Request):
     return deps.get_samba().get_share(name)
 
 
+@router.get("/shares/{name}/access")
+def share_access(name: str, request: Request):
+    """Which portal users can see/browse this share in the personal section."""
+    deps.require_admin(request)
+    samba = deps.get_samba()
+    share = samba.get_share(name)
+    valid = share.get("valid_users") or []
+    users = deps.get_auth().list_users()
+    access = deps.get_access()
+    # find the root matching this share (by name)
+    path = share.get("path", "")
+    rows = []
+    for u in users:
+        uname = u["username"]
+        allowed = access.allowed_root(uname, bool(u["is_admin"]), name, path)
+        rows.append({
+            "username": uname,
+            "is_admin": bool(u["is_admin"]),
+            "allowed": allowed,
+            "reason": ("admin" if u["is_admin"] else
+                       "open to all" if not valid else
+                       "in valid users" if allowed else "not in valid users"),
+        })
+    return {"share": name, "valid_users": valid, "users": rows}
+
+
 @router.post("/shares")
 def share_create(body: ShareIn, request: Request):
     user = deps.require_admin(request)

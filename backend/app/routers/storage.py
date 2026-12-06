@@ -105,3 +105,17 @@ def clear_cache(request: Request, root: str | None = None):
         raise forbidden("Administrator privileges required", "admin_required")
     removed = deps.get_storage().clear_cache(root)
     return {"removed": removed}
+
+
+@router.post("/clear-scans")
+def clear_scans(request: Request):
+    """Delete scan history records (and their largest-files reports)."""
+    user = deps.current_user(request)
+    if not user["is_admin"]:
+        from ..errors import forbidden
+
+        raise forbidden("Administrator privileges required", "admin_required")
+    db = deps.get_db()
+    db.execute("DELETE FROM scans WHERE status != 'running'")
+    db.execute("DELETE FROM largest_files")
+    return {"message": "Scan history cleared"}

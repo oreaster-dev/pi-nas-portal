@@ -142,7 +142,8 @@ def replace_section(raw: str, name: str, new_section: str | None) -> str:
 
 # --------------------------------------------------------------------- service
 class SambaService:
-    def __init__(self, settings: Settings, db: Database, audit: AuditService):
+    def __init__(self, settings: Settings, db: Database | None = None,
+                 audit: AuditService | None = None):
         self.settings = settings
         self.db = db
         self.audit = audit

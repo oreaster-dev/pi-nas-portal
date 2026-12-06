@@ -1,27 +1,49 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { FolderOpen, History } from "lucide-react";
+import { FolderOpen, History, Trash2 } from "lucide-react";
 import { api, downloadUrl, ApiError } from "../api/client";
 import { formatRelative, parentPath } from "../lib/format";
 import { useToast } from "../store/toast";
 import { FileTypeIcon } from "../components/FileIcon";
-import { Button, Card, EmptyState, Skeleton } from "../components/ui";
+import { Button, Card, ConfirmDialog, EmptyState, Skeleton } from "../components/ui";
 
 interface Rec { root: string; path: string; name: string; is_dir: number; accessed_at: number; }
 
 export default function Recent() {
   const [items, setItems] = useState<Rec[] | null>(null);
+  const [clearing, setClearing] = useState(false);
   const toast = useToast();
 
-  useEffect(() => {
+  const load = () =>
     api.get<{ entries: Rec[] }>("/api/files/recent")
       .then((r) => setItems(r.entries))
       .catch((e) => toast.push("error", (e as ApiError).message));
-  }, []);
+  useEffect(() => { void load(); }, []);
+
+  const clear = async () => {
+    try {
+      await api.post("/api/files/recent/clear");
+      setItems([]);
+      toast.push("success", "Recent history cleared");
+    } catch (e) { toast.push("error", (e as ApiError).message); }
+    setClearing(false);
+  };
 
   return (
     <div className="p-4">
-      <h1 className="mb-4 text-xl font-semibold">Recent Files</h1>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">Recent Files</h1>
+        {items && items.length > 0 && (
+          <Button size="sm" variant="outline" className="text-rose-500"
+            onClick={() => setClearing(true)}>
+            <Trash2 size={14} /> Clear history
+          </Button>
+        )}
+      </div>
+      <ConfirmDialog open={clearing} danger title="Clear recent files?"
+        body="This only clears your recent-files list — no files are deleted."
+        confirmText="Clear" onClose={() => setClearing(false)}
+        onConfirm={() => void clear()} />
       {items === null ? (
         <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />)}</div>
       ) : items.length === 0 ? (

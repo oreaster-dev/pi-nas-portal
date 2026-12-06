@@ -8,6 +8,7 @@ from fastapi import Request
 from .config import Settings, get_settings
 from .db import Database
 from .errors import forbidden, unauthorized
+from .services.access_service import AccessService
 from .services.audit_service import AuditService
 from .services.auth_service import AuthService
 from .services.file_service import FileService
@@ -39,6 +40,18 @@ def get_auth() -> AuthService:
 @lru_cache
 def get_files() -> FileService:
     return FileService(get_settings())
+
+
+@lru_cache
+def get_access() -> AccessService:
+    return AccessService(get_settings())
+
+
+def check_root_access(user: dict, root_name: str) -> None:
+    """Raise 403 if this user may not browse the given storage root."""
+    roots = get_files().list_roots()
+    path = next((r["path"] for r in roots if r["name"] == root_name), "")
+    get_access().check(user["username"], user["is_admin"], root_name, path)
 
 
 @lru_cache

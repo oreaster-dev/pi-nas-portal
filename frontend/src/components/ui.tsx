@@ -231,15 +231,16 @@ export function Dropdown({ trigger, items, align = "right" }: {
     <div className="relative" ref={ref}>
       <div onClick={() => setOpen((o) => !o)}>{trigger}</div>
       {open && (
-        <div className={`absolute z-40 mt-1 min-w-[180px] card p-1 shadow-pop animate-fade-in
-          ${align === "right" ? "right-0" : "left-0"}`}>
+        <div className={`absolute z-40 mt-1 card p-1 shadow-pop animate-fade-in
+          ${align === "right" ? "right-0" : "left-0"}
+          w-56 max-w-[calc(100vw-1rem)]`}>
           {items.map((it, i) =>
             it.divider ? (
               <div key={i} className="my-1 border-t border-slate-100 dark:border-slate-800" />
             ) : (
               <button key={i} disabled={it.disabled}
                 onClick={() => { setOpen(false); it.onClick?.(); }}
-                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm
+                className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-sm
                   disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800
                   ${it.danger ? "text-rose-600 dark:text-rose-400" : ""}`}>
                 {it.icon}

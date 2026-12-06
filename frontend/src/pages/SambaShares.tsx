@@ -165,10 +165,53 @@ export default function SambaShares() {
             <pre className="overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs leading-relaxed text-slate-200">
               {renderShareSection(viewing)}
             </pre>
+            <ShareAccess shareName={viewing.name} />
           </Modal>
         )}
       </div>
     </AdminOnly>
+  );
+}
+
+/** Shows which portal users can browse this share (driven by valid users/groups). */
+function ShareAccess({ shareName }: { shareName: string }) {
+  const [data, setData] = useState<{ valid_users: string[]; users: { username: string; is_admin: boolean; allowed: boolean; reason: string }[] } | null>(null);
+  const toast = useToast();
+  useEffect(() => {
+    api.get<{ valid_users: string[]; users: { username: string; is_admin: boolean; allowed: boolean; reason: string }[] }>(
+      `/api/samba/shares/${encodeURIComponent(shareName)}/access`)
+      .then(setData)
+      .catch((e) => toast.push("error", (e as ApiError).message));
+  }, [shareName]);
+  if (!data) return <Skeleton className="mt-3 h-20" />;
+  return (
+    <div className="mt-4">
+      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+        Who can browse this share in the portal
+      </div>
+      {data.valid_users.length === 0 && (
+        <p className="mb-2 text-xs text-slate-400">
+          No "valid users" set — open to every portal user. Add users/groups in Edit → Access to restrict it.
+        </p>
+      )}
+      <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+        {data.users.map((u) => (
+          <li key={u.username} className="flex items-center gap-2 py-2 text-sm">
+            <span className="font-medium">{u.username}</span>
+            {u.is_admin && <Badge tone="blue">admin</Badge>}
+            <span className="ml-auto">
+              {u.allowed
+                ? <Badge tone="green">can browse</Badge>
+                : <Badge tone="red">no access</Badge>}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[11px] text-slate-400">
+        Access is decided by the share's "valid users" / groups. Admins always see everything.
+        Edit the share to change who can access it.
+      </p>
+    </div>
   );
 }
 
