@@ -57,10 +57,12 @@ def _validate(key: str, value: str) -> str:
     elif kind == "json":
         import json
 
+        if v in ("", "[]", "null"):  # allow clearing (empty list)
+            return "[]"
         try:
             json.loads(v)
         except ValueError:
-            raise bad_request(f"{key} must be valid JSON")
+            raise bad_request(f"{key} must be valid JSON (use [] for none)")
     return v
 
 

@@ -77,8 +77,15 @@ function ConfigEditor() {
     }
     if (r.kind === "json") {
       return (
-        <Input value={val} onChange={(e) => set(e.target.value)}
-          className="w-full font-mono text-xs" />
+        <div className="w-full">
+          <Input value={val} onChange={(e) => set(e.target.value)}
+            className="w-full font-mono text-xs" placeholder='[]' />
+          <p className="mt-1 text-[10px] text-slate-400">
+            Storage roots as JSON. Use <code className="font-mono">[]</code> for none
+            (rely on your Samba shares only). Format:{" "}
+            <code className="font-mono">[{"{"}"name":"media","path":"/srv/media"{"}"}]</code>
+          </p>
+        </div>
       );
     }
     return (
