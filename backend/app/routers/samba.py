@@ -21,8 +21,17 @@ def status(request: Request):
 
 @router.get("/shares")
 def shares(request: Request):
-    deps.current_user(request)
-    return {"shares": deps.get_samba().shares(),
+    """Admins see every share (management). Non-admins see only shares their
+    account can access (drives the personal 'Shared Folders' page)."""
+    user = deps.current_user(request)
+    all_shares = deps.get_samba().shares()
+    if user["is_admin"]:
+        return {"shares": all_shares,
+                "admin_enabled": deps.get_settings().samba_admin_enabled}
+    access = deps.get_access()
+    visible = [s for s in all_shares
+               if access.allowed_root(user["username"], False, s["name"], s.get("path", ""))]
+    return {"shares": visible,
             "admin_enabled": deps.get_settings().samba_admin_enabled}
 
 

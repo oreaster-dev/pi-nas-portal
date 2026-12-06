@@ -371,14 +371,18 @@ class FileService:
 
     # ------------------------------------------------------------ search
     def search(self, root_name: str, rel_path: str, query: str, show_hidden: bool = False,
-               kinds: set[str] | None = None) -> dict:
+               kinds: set[str] | None = None, max_results: int | None = None) -> dict:
         res = self.resolve(root_name, rel_path)
         if not res.abs.is_dir():
             raise bad_request("Not a directory")
         q = query.lower().strip()
         if not q and not kinds:
             return {"entries": [], "truncated": False}
-        max_results = self.settings.search_max_results
+        # Media browsing (kinds filter) gets a generous cap; plain name search
+        # stays at the lightweight default. Hard ceiling keeps memory bounded.
+        if max_results is None:
+            max_results = 2000 if kinds else self.settings.search_max_results
+        max_results = max(1, min(max_results, 5000))
         max_depth = self.settings.search_max_depth
         base_depth = len(res.abs.parts)
         out: list[dict] = []

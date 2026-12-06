@@ -101,3 +101,76 @@ def test_personal_section_follows_samba_rights_for_everyone(env):
     assert r.status_code == 403
     r = env.client.get("/api/files/list?root=shared")
     assert r.status_code == 200
+
+
+def test_admin_all_roots_and_share_management(env):
+    """Admins: personal roots filtered, but ?all=1 and admin endpoints get everything."""
+    r = env.client.post("/api/auth/setup",
+                        json={"username": "admin", "password": "AdminPass1!"})
+    assert r.status_code == 200
+    # personal roots: filtered (admin not in 'hers' valid users)
+    r = env.client.get("/api/files/roots")
+    names = {x["name"] for x in r.json()["roots"]}
+    assert "hers" not in names and "shared" in names
+    # admin management: full list
+    r = env.client.get("/api/files/roots?all=1")
+    names = {x["name"] for x in r.json()["roots"]}
+    assert {"shared", "hers"} <= names
+    # admin sees all share definitions + permissions
+    r = env.client.get("/api/samba/shares")
+    assert {s["name"] for s in r.json()["shares"]} >= {"shared", "hers"}
+    r = env.client.get("/api/samba/shares/hers/access")
+    assert r.status_code == 200
+    # admin can scan any root (storage section bypass)
+    r = env.client.post("/api/storage/scan/start",
+                        json={"root": "hers", "path": "", "depth": 1},
+                        headers={"X-CSRF-Token": env.client.cookies.get("pinas_session") and _csrf(env)})
+    assert r.status_code == 200, r.text
+
+
+def _csrf(env) -> str:
+    return env.client.get("/api/auth/me").json()["csrf_token"]
+
+
+def test_nonadmin_shares_and_storage_filtered(env):
+    r = env.client.post("/api/auth/setup",
+                        json={"username": "admin", "password": "AdminPass1!"})
+    acsrf = r.json()["csrf_token"]
+    env.client.post("/api/admin/users",
+                    json={"username": "me", "password": "MePass123!"},
+                    headers={"X-CSRF-Token": acsrf})
+    r = env.client.post("/api/auth/login",
+                        json={"username": "me", "password": "MePass123!"})
+    assert r.status_code == 200
+    # non-admin: shares list filtered
+    r = env.client.get("/api/samba/shares")
+    names = {s["name"] for s in r.json()["shares"]}
+    assert "hers" not in names and "shared" in names
+    # non-admin: storage scan of others' share blocked
+    r = env.client.post("/api/storage/scan/start",
+                        json={"root": "hers", "path": "", "depth": 1},
+                        headers={"X-CSRF-Token": _csrf(env)})
+    assert r.status_code == 403
+    # ?all=1 ignored for non-admin
+    r = env.client.get("/api/files/roots?all=1")
+    names = {x["name"] for x in r.json()["roots"]}
+    assert "hers" not in names
+
+
+def test_media_search_higher_cap(env):
+    """Media browsing (kinds filter) isn't limited to 200 results."""
+    setup = env.client.post("/api/auth/setup",
+                            json={"username": "admin", "password": "AdminPass1!"})
+    assert setup.status_code == 200
+    # create 250 tiny "images" under shared/Photos
+    photos = env.storage / "shared" / "Photos"
+    photos.mkdir(exist_ok=True)
+    for i in range(250):
+        (photos / f"p{i:03}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    r = env.client.get("/api/files/search?root=shared&path=Photos&kinds=image,video")
+    assert r.status_code == 200
+    assert len(r.json()["entries"]) == 250  # beyond the old 200 cap
+    # explicit limit param respected
+    r = env.client.get("/api/files/search?root=shared&path=Photos&kinds=image&limit=50")
+    assert len(r.json()["entries"]) == 50
+    assert r.json()["truncated"] is True

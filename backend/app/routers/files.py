@@ -86,9 +86,14 @@ def _guard_root(request: Request, root: str) -> dict:
 
 # ------------------------------------------------------------------ roots & listing
 @router.get("/roots")
-def list_roots(request: Request):
+def list_roots(request: Request, all: bool = False):
+    """Personal section: filtered by real share rights for everyone (incl.
+    admins). `?all=1` returns the full unfiltered list — admins only; used by
+    admin/management pages (share wizard, permissions, analyzer)."""
     user = deps.current_user(request)
     roots = deps.get_files().list_roots()
+    if all and user["is_admin"]:
+        return {"roots": roots}
     visible = deps.get_access().filter_roots(user["username"], user["is_admin"], roots)
     return {"roots": visible}
 
@@ -112,10 +117,12 @@ def stat_entry(request: Request, root: str, path: str):
 
 @router.get("/search", response_model=SearchResult)
 def search(request: Request, root: str, q: str = "", path: str = "",
-           show_hidden: bool = False, kinds: str = ""):
+           show_hidden: bool = False, kinds: str = "",
+           limit: int = Query(0, ge=0, le=5000)):
     _guard_root(request, root)
     kind_set = {k.strip() for k in kinds.split(",") if k.strip()} or None
-    return deps.get_files().search(root, path, q, show_hidden, kind_set)
+    return deps.get_files().search(root, path, q, show_hidden, kind_set,
+                                   max_results=limit or None)
 
 
 # ------------------------------------------------------------------ mutations

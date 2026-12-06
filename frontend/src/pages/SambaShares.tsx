@@ -242,7 +242,7 @@ function ShareEditor({ share, isNew, busy, onClose, onSave }: {
     Object.entries(share.extra ?? {}).map(([k, v]) => `${k} = ${v}`).join("\n"));
 
   useEffect(() => {
-    api.get<{ roots: { name: string }[] }>("/api/files/roots")
+    api.get<{ roots: { name: string }[] }>("/api/files/roots?all=1")
       .then((r) => setRoots(r.roots.map((x) => x.name))).catch(() => {});
   }, []);
 
@@ -401,7 +401,7 @@ function PathPickerModal({ rootNames, onClose, onPick }: {
   const toast = useToast();
 
   useEffect(() => {
-    api.get<{ roots: { name: string; path: string }[] }>("/api/files/roots")
+    api.get<{ roots: { name: string; path: string }[] }>("/api/files/roots?all=1")
       .then((r) => setRootInfo(r.roots)).catch(() => {});
   }, []);
 

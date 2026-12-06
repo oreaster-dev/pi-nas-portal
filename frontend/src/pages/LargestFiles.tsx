@@ -17,7 +17,7 @@ export default function LargestFiles() {
   const toast = useToast();
 
   useEffect(() => {
-    api.get<{ roots: RootInfo[] }>("/api/files/roots").then((r) => {
+    api.get<{ roots: RootInfo[] }>("/api/files/roots?all=1").then((r) => {
       setRoots(r.roots);
       const first = r.roots.find((x) => x.exists);
       if (first) setRoot(first.name);

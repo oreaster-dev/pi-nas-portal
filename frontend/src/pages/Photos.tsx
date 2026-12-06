@@ -12,6 +12,9 @@ interface Entry {
 }
 interface RootInfo { name: string; label: string; exists: boolean; }
 
+// Folders your media lives in, by name (top level of each share).
+const MEDIA_DIR_RE = /^(photos?|pictures?|videos?|movies?)$/i;
+
 export default function Photos() {
   const toast = useToast();
   const [media, setMedia] = useState<Entry[] | null>(null);
@@ -19,24 +22,41 @@ export default function Photos() {
   const [loading, setLoading] = useState(true);
   const [idx, setIdx] = useState<number | null>(null);
 
-  // Auto-browse all media across every visible share on load.
   const scan = useCallback(async () => {
     setLoading(true);
     try {
       const { roots } = await api.get<{ roots: RootInfo[] }>("/api/files/roots");
-      const usable = roots.filter((r) => r.exists);
       const all: Entry[] = [];
       let trunc = false;
-      for (const r of usable) {
+      for (const r of roots.filter((x) => x.exists)) {
         try {
-          const res = await api.get<{ entries: Entry[]; truncated: boolean }>(
-            `/api/files/search?root=${encodeURIComponent(r.name)}&kinds=image,video`);
-          all.push(...res.entries.filter((e) => !e.is_dir));
-          trunc = trunc || res.truncated;
-        } catch { /* skip roots that fail */ }
+          // Find the share's Photos/Videos folders at the top level.
+          const listing = await api.get<{ entries: Entry[]; total: number }>(
+            `/api/files/list?root=${encodeURIComponent(r.name)}&limit=1000`);
+          const mediaDirs = listing.entries.filter(
+            (e) => e.is_dir && MEDIA_DIR_RE.test(e.name));
+          // If the share has media folders, browse just those; otherwise fall
+          // back to the whole share.
+          const targets = mediaDirs.length ? mediaDirs.map((d) => d.path) : [""];
+          for (const t of targets) {
+            const res = await api.get<{ entries: Entry[]; truncated: boolean }>(
+              `/api/files/search?root=${encodeURIComponent(r.name)}` +
+              `&path=${encodeURIComponent(t)}&kinds=image,video&limit=2000`);
+            all.push(...res.entries.filter((e) => !e.is_dir));
+            trunc = trunc || res.truncated;
+          }
+        } catch { /* skip shares that fail */ }
       }
-      all.sort((a, b) => b.modified - a.modified); // newest first
-      setMedia(all);
+      // de-duplicate and show newest first
+      const seen = new Set<string>();
+      const unique = all.filter((e) => {
+        const k = `${e.root}:${e.path}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      unique.sort((a, b) => b.modified - a.modified);
+      setMedia(unique);
       setTruncated(trunc);
     } catch (e) {
       toast.push("error", (e as ApiError).message);
@@ -74,7 +94,7 @@ export default function Photos() {
         ) : !media || media.length === 0 ? (
           <EmptyState icon={<ImageIcon size={44} strokeWidth={1.2} />}
             title="No photos or videos found"
-            hint="Media in your shares appears here automatically. If you just added some, tap Refresh." />
+            hint="Media from each share's Photos/Videos folders appears here automatically. Tap Refresh after adding some." />
         ) : (
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
             {media.map((m, i) => (
