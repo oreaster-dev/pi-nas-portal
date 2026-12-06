@@ -5,3 +5,4 @@ pydantic-settings>=2.2
 python-multipart>=0.0.9
 Pillow>=10.0
 cryptography
+pillow-heif

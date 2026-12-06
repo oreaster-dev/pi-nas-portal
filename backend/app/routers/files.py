@@ -319,9 +319,12 @@ def upload_complete(upload_id: str, request: Request):
     tmp = deps.get_settings().data_dir / "uploads" / f"{upload_id}.part"
     try:
         target.abs.parent.mkdir(parents=True, exist_ok=True)
-        import os
+        import shutil
 
-        os.replace(tmp, target.abs)
+        # shutil.move falls back to copy+unlink across filesystems (the staged
+        # chunk file lives in the portal's data dir, which is often a different
+        # device than the share — os.replace would fail with EXDEV).
+        shutil.move(str(tmp), target.abs)
     except PermissionError:
         from ..errors import forbidden as forbidden_err
         from ..services.file_service import _WRITE_HINT

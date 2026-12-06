@@ -255,3 +255,33 @@ def test_search_kinds_recurses_into_nonmatching_dirs(env):
     r = env.client.get("/api/files/search?root=nas&kinds=image,video")
     names = {e["name"] for e in r.json()["entries"]}
     assert "pic.png" in names
+
+
+def test_upload_complete_moves_across_filesystems(env, monkeypatch):
+    """Uploads stage in the data dir, then move to the share. That move must
+    work even when they're on different filesystems (SD card vs USB drive),
+    which os.replace can't do (EXDEV)."""
+    import shutil
+    from pathlib import Path
+
+    csrf = setup_admin(env)
+    payload = b"photo-bytes" * 1000
+
+    real_replace = __import__("os").replace
+
+    def fake_replace(src, dst):
+        # Simulate the EXDEV failure cross-device moves produce.
+        import os as _os
+        raise _os.OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr("os.replace", fake_replace)
+    r = env.client.post("/api/files/upload/start",
+                        json={"root": "nas", "path": "", "name": "xdev.jpg",
+                              "size": len(payload)},
+                        headers=hdr(csrf))
+    up = r.json()["upload_id"]
+    env.client.put(f"/api/files/upload/{up}/chunk?offset=0",
+                   content=payload, headers=hdr(csrf))
+    r = env.client.post(f"/api/files/upload/{up}/complete", headers=hdr(csrf))
+    assert r.status_code == 200, r.text
+    assert (env.storage / "xdev.jpg").read_bytes() == payload

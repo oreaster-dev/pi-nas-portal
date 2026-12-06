@@ -78,8 +78,17 @@ class ThumbnailService:
         try:
             from PIL import Image, ImageOps
 
-            if src.suffix.lower() == ".svg":
+            ext = src.suffix.lower()
+            if ext == ".svg":
                 return False  # SVGs are served directly to <img> (no script execution)
+            if ext in (".heic", ".heif"):
+                # iPhone photos: register the HEIF opener if available.
+                try:
+                    import pillow_heif
+
+                    pillow_heif.register_heif_opener()
+                except ImportError:
+                    return False
             with Image.open(src) as im:
                 im = ImageOps.exif_transpose(im)
                 im = im.convert("RGB")
