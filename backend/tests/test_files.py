@@ -300,3 +300,28 @@ def test_pdf_served_as_pdf_not_text(env):
     (env.storage / "docs" / "app.log").write_text("log line")
     r = env.client.get("/api/files/raw?root=nas&path=docs/app.log")
     assert r.headers["content-type"].startswith("text/")
+
+
+def test_upload_lands_owned_by_folder_owner(env):
+    """Option A: files written by the (root) service are chown'd to the
+    destination folder's owner, so uploads aren't root-owned."""
+    import os
+    import pwd
+
+    csrf = setup_admin(env)
+    # Make a subfolder owned by a non-root user
+    sub = env.storage / "owned"
+    sub.mkdir()
+    try:
+        nobody = pwd.getpwnam("nobody")
+        os.chown(sub, nobody.pw_uid, nobody.pw_gid)
+    except KeyError:
+        import pytest
+
+        pytest.skip("no 'nobody' user on this system")
+    payload = b"data" * 100
+    r = env.client.post("/api/files/upload/simple?root=nas&path=owned",
+                        files={"file": ("f.txt", payload)}, headers=hdr(csrf))
+    assert r.status_code == 200, r.text
+    st = os.stat(env.storage / "owned" / "f.txt")
+    assert st.st_uid == nobody.pw_uid, f"expected owner {nobody.pw_uid}, got {st.st_uid}"

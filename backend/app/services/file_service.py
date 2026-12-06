@@ -216,6 +216,7 @@ class FileService:
             raise forbidden("Permission denied creating folder")
         except OSError as e:
             raise bad_request(f"Could not create folder: {e.strerror or e}")
+        self._chown_like_parent(target.abs)
         return self.entry_for(target.root, target.abs, target.rel)
 
     def rename(self, root_name: str, rel_path: str, new_name: str) -> dict:
@@ -259,6 +260,7 @@ class FileService:
                 shutil.move(str(src.abs), str(target))
             except PermissionError:
                 raise forbidden(f"Permission denied moving '{src.abs.name}'")
+            self._chown_like_parent(target)
             rel = f"{dest.rel}/{src.abs.name}" if dest.rel else src.abs.name
             results.append(self.entry_for(dest.root, target, rel))
         return results
@@ -284,6 +286,7 @@ class FileService:
                     shutil.copy2(src.abs, target, follow_symlinks=False)
             except PermissionError:
                 raise forbidden(f"Permission denied copying '{src.abs.name}'")
+            self._chown_like_parent(target)
             rel = f"{dest.rel}/{src.abs.name}" if dest.rel else src.abs.name
             results.append(self.entry_for(dest.root, target, rel))
         return results
@@ -310,6 +313,19 @@ class FileService:
             raise forbidden(f"Permission denied deleting '{path.name}'")
         except FileNotFoundError:
             raise not_found(f"'{path.name}' no longer exists")
+
+    # ------------------------------------------------------------- ownership
+    def _chown_like_parent(self, target: Path) -> None:
+        """Make a newly created file/dir owned by the destination folder's
+        owner+group, so uploads/mkdir done via the (root) service don't end up
+        root-owned and unmanageable by the share's owner over SMB. Dropping
+        ownership to an existing owner is always safe; failures are ignored so
+        a read-only or odd-ownership setup doesn't break the operation."""
+        try:
+            st = target.parent.stat()
+            os.chown(target, st.st_uid, st.st_gid, follow_symlinks=False)
+        except (OSError, PermissionError):
+            pass
 
     # ------------------------------------------------------------ upload / download
     def prepare_upload(self, root_name: str, rel_dir: str, name: str,
@@ -352,6 +368,7 @@ class FileService:
             raise forbidden(_WRITE_HINT)
         except OSError as e:
             raise bad_request(f"Write failed: {e.strerror or e}")
+        self._chown_like_parent(target.abs)
         return written
 
     def iter_file(self, path: Path, start: int = 0, end: int | None = None) -> Iterator[bytes]:

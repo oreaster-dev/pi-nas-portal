@@ -329,6 +329,7 @@ def upload_complete(upload_id: str, request: Request):
         # chunk file lives in the portal's data dir, which is often a different
         # device than the share — os.replace would fail with EXDEV).
         shutil.move(str(tmp), target.abs)
+        files._chown_like_parent(target.abs)  # land as the folder's owner, not root
     except PermissionError:
         from ..errors import forbidden as forbidden_err
         from ..services.file_service import _WRITE_HINT
