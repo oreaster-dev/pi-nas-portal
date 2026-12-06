@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChevronLeft, ChevronRight, Download, ExternalLink, X, ZoomIn,
+  ChevronLeft, ChevronRight, Download, ExternalLink, FileText, X, ZoomIn,
 } from "lucide-react";
+
+const isIOS = /iPhone|iPad|iPod/i.test(
+  typeof navigator !== "undefined" ? navigator.userAgent : "");
 import { rawUrl, downloadUrl } from "../api/client";
 import { renderMarkdown } from "../lib/markdown";
 import { formatBytes, formatDate } from "../lib/format";
@@ -127,7 +130,27 @@ export function PreviewModal({ entries, index, onClose, onNavigate }: {
       </div>
     );
   } else if (entry.name.toLowerCase().endsWith(".pdf")) {
-    body = <iframe title={entry.name} src={raw} className="h-full w-full bg-white" />;
+    if (isIOS) {
+      // iOS Safari can't render PDFs in an iframe — open in a native tab
+      // (Safari's built-in PDF viewer) instead.
+      body = (
+        <div className="flex h-full flex-col items-center justify-center gap-4 bg-slate-900 p-8 text-center">
+          <FileText size={56} className="text-rose-400" />
+          <div className="max-w-xs truncate text-sm text-slate-300">{entry.name}</div>
+          <div className="flex gap-2">
+            <a href={raw} target="_blank" rel="noopener noreferrer">
+              <Button size="sm"><ExternalLink size={14} /> Open PDF</Button>
+            </a>
+            <a href={downloadUrl(entry.root, entry.path)}>
+              <Button size="sm" variant="outline"><Download size={14} /> Download</Button>
+            </a>
+          </div>
+          <p className="text-xs text-slate-500">Opens in Safari's built-in PDF viewer</p>
+        </div>
+      );
+    } else {
+      body = <iframe title={entry.name} src={raw} className="h-full w-full bg-white" />;
+    }
   } else if (loadingText) {
     body = <div className="flex h-full items-center justify-center"><Spinner size={28} /></div>;
   } else if (textError) {

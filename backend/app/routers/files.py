@@ -225,7 +225,11 @@ def raw(request: Request, root: str, path: str):
     if res.abs.suffix.lower() == ".svg":
         mime = "image/svg+xml"
     entry = deps.get_files().entry_for(res.root, res.abs, res.rel)
-    if entry["kind"] in ("document", "code") and (mime or "").startswith("text") is False:
+    # Only coerce to text/plain when the file is text-like AND has no real
+    # type (e.g. .log/.conf/.md). Never rewrite binary types like PDF — that
+    # makes phones render raw bytes as text.
+    if (mime is None or mime == "application/octet-stream") and \
+            entry["kind"] in ("document", "code"):
         mime = "text/plain"
     _remember_recent(user["username"], root, res.rel, res.abs.name, False)
     return _stream_file(res.abs, request, download_name=None,
@@ -234,7 +238,7 @@ def raw(request: Request, root: str, path: str):
 
 @router.get("/thumbnail")
 def thumbnail(request: Request, root: str, path: str, size: int = Query(384, ge=64, le=1024)):
-    deps.current_user(request)
+    _guard_root(request, root)
     res = deps.get_files().resolve(root, path)
     entry = deps.get_files().entry_for(res.root, res.abs, res.rel)
     if entry["kind"] not in ("image", "video"):

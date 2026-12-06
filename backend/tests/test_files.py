@@ -285,3 +285,18 @@ def test_upload_complete_moves_across_filesystems(env, monkeypatch):
     r = env.client.post(f"/api/files/upload/{up}/complete", headers=hdr(csrf))
     assert r.status_code == 200, r.text
     assert (env.storage / "xdev.jpg").read_bytes() == payload
+
+
+def test_pdf_served_as_pdf_not_text(env):
+    """PDFs must keep application/pdf so browsers render them (the old logic
+    forced them to text/plain, which is why iPhones showed raw bytes)."""
+    setup_admin(env)
+    (env.storage / "docs" / "report.pdf").write_bytes(b"%PDF-1.4 fake")
+    r = env.client.get("/api/files/raw?root=nas&path=docs/report.pdf")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/pdf")
+    assert r.content.startswith(b"%PDF")
+    # text-like files still coerce to text/plain when untyped
+    (env.storage / "docs" / "app.log").write_text("log line")
+    r = env.client.get("/api/files/raw?root=nas&path=docs/app.log")
+    assert r.headers["content-type"].startswith("text/")
